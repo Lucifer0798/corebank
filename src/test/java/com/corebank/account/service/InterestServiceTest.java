@@ -68,13 +68,9 @@ class InterestServiceTest {
         return accountService.require(accountId).getAccruedInterest();
     }
 
-    /**
-     * Read without a lock. {@code AccountService.requireInternalAccount} takes a pessimistic one
-     * and is not itself transactional, so calling it from the test thread has no transaction to
-     * belong to -- the same trap HoldServiceTest hit with a hand-built service.
-     */
+    /** From the ledger, as the application reads it: postings no longer write an internal account's row. */
     private BigDecimal interestExpenseBalance() {
-        return accounts.findByAccountNumber("GL0000000003").orElseThrow().getBalance();
+        return accountService.balanceOf(accounts.findByAccountNumber("GL0000000003").orElseThrow());
     }
 
     @Test

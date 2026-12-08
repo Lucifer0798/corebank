@@ -17,7 +17,9 @@ afterEach(cleanup);
 const RUPEE = String.fromCodePoint(0x20b9);
 
 function leg(accountNumber: string, direction: "DEBIT" | "CREDIT", amount: number, currency: string) {
-  return { accountId: accountNumber, accountNumber, direction, amount, currency, balanceAfter: amount };
+  // As the API sends it: a general-ledger leg has no balance after it, the bank's accounts keeping none.
+  const balanceAfter = accountNumber.startsWith("GL") ? null : amount;
+  return { accountId: accountNumber, accountNumber, direction, amount, currency, balanceAfter };
 }
 
 function fxTransfer(): Transaction {
@@ -53,12 +55,32 @@ describe("TransactionDetailPage", () => {
       </MemoryRouter>,
     );
 
-    // Two dollar legs, each with an amount and a balance after: four cells, none of them in rupees.
+    // Two dollar legs, each with an amount, and the customer's with a balance after: three cells, none of
+    // them in rupees. The position account's leg has no balance after it.
     const dollarCells = screen.getAllByText(/119\.40/).filter((cell) => cell.tagName === "TD");
-    expect(dollarCells).toHaveLength(4);
+    expect(dollarCells).toHaveLength(3);
     for (const cell of dollarCells) {
       expect(cell.textContent).not.toContain(RUPEE);
     }
     expect(screen.getByText(/Converted:/).textContent).toContain("0.01194");
+  });
+
+  it("shows a dash, not a zero, where a general-ledger leg has no balance after it", () => {
+    vi.mocked(useTransaction).mockReturnValue(
+      { data: fxTransfer(), isLoading: false, error: null } as unknown as ReturnType<typeof useTransaction>);
+
+    render(
+      <MemoryRouter initialEntries={["/transactions/TXN-FX-1"]}>
+        <Routes><Route path="/transactions/:reference" element={<TransactionDetailPage />} /></Routes>
+      </MemoryRouter>,
+    );
+
+    const glRows = screen.getAllByRole("row").filter((row) => row.textContent?.includes("GL00000000"));
+    expect(glRows).toHaveLength(2);
+    for (const row of glRows) {
+      const balanceAfter = row.querySelectorAll("td")[3];
+      expect(balanceAfter.textContent).toBe(String.fromCodePoint(0x2014));
+      expect(balanceAfter.getAttribute("title")).toContain("no running balance");
+    }
   });
 });

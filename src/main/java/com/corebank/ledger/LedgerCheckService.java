@@ -59,11 +59,12 @@ public class LedgerCheckService {
                             "debits " + row.getBigDecimal(2).toPlainString()
                                     + ", credits " + row.getBigDecimal(3).toPlainString())),
             new Check("BALANCE_MATCHES_LEDGER",
-                    "Every account's balance equals the sum of its ledger entries",
+                    "Every customer account's balance equals the sum of its ledger entries",
                     """
                     SELECT a.account_number, a.balance, COALESCE(SUM(%s), 0) AS ledger
                       FROM account a
                       LEFT JOIN ledger_entry e ON e.account_id = a.id
+                     WHERE a.account_class = 'CUSTOMER'
                      GROUP BY a.id, a.account_number, a.balance
                     HAVING a.balance <> COALESCE(SUM(%s), 0)
                      ORDER BY a.account_number

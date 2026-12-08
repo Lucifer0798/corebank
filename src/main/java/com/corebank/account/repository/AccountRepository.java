@@ -47,7 +47,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     /**
      * Whether the bank keeps an internal account of a type in a currency. Unlocked, unlike
-     * {@link #findInternalForUpdate}: opening an account only needs to know the currency is
+     * {@link #findInternal}: opening an account only needs to know the currency is
      * supported, and row-locking the bank's cash account to answer that would serialise every
      * account opening behind every deposit for no reason.
      */
@@ -57,23 +57,23 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
             String currency);
 
     /**
-     * The bank's internal account of one type in one currency, row-locked like every other posting
-     * account.
+     * The bank's internal account of one type in one currency. Not locked: a posting writes nothing to
+     * an internal account's row (its balance is its ledger entries), so there is nothing to protect,
+     * and locking it queued every deposit and withdrawal in the currency behind one row.
      *
      * <p>A list rather than an Optional on purpose. There should be exactly one, and the caller
      * refuses anything else by name -- an Optional over a query that matched two rows would throw a
      * framework exception about result sizes, which is accurate and tells an operator nothing about
      * which account is duplicated.
      */
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             select a from Account a
              where a.accountClass = com.corebank.account.domain.AccountClass.INTERNAL
                and a.accountType = :type
                and a.currency = :currency
             """)
-    List<Account> findInternalForUpdate(@Param("type") com.corebank.account.domain.AccountType type,
-                                        @Param("currency") String currency);
+    List<Account> findInternal(@Param("type") com.corebank.account.domain.AccountType type,
+                               @Param("currency") String currency);
 
     @Query("select count(a) from Account a where a.customer.id = :customerId and a.status <> com.corebank.account.domain.AccountStatus.CLOSED")
     long countOpenAccounts(@Param("customerId") UUID customerId);

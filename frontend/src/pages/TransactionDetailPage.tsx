@@ -7,7 +7,7 @@ import { useReverseTransaction, useTransaction } from "../api/hooks";
 import type { Transaction } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusPill } from "../components/StatusPill";
-import { formatAmount, formatDateTime } from "../format";
+import { formatAmount, formatDateTime, formatBalanceAfter, NO_RUNNING_BALANCE } from "../format";
 import { isAdmin, rolesFromAccessToken } from "../auth/roles";
 import { reversalAvailability } from "../reversal";
 
@@ -75,7 +75,9 @@ export function TransactionDetailPage() {
                 {/* Each leg in its own account's currency: on an FX transfer half the legs are not in the
                     transaction's, and formatting them in it showed a dollar credit as rupees. */}
                 <td className="amount">{formatAmount(leg.amount, leg.currency)}</td>
-                <td className="amount">{formatAmount(leg.balanceAfter, leg.currency)}</td>
+                <td className="amount" title={leg.balanceAfter === null ? NO_RUNNING_BALANCE : undefined}>
+                  {formatBalanceAfter(leg.balanceAfter, leg.currency)}
+                </td>
               </tr>
             ))}
           </tbody>

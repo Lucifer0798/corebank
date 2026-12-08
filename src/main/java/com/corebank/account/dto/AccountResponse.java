@@ -35,14 +35,22 @@ public record AccountResponse(
         Instant closedAt) {
 
     public static AccountResponse from(Account account) {
+        return from(account, Money.normalize(account.getBalance()));
+    }
+
+    /**
+     * With the balance given rather than read off the row: an internal account's balance is its
+     * ledger, summed by {@code AccountService.balanceOf}, since postings no longer write its row.
+     */
+    public static AccountResponse from(Account account, BigDecimal balance) {
         return new AccountResponse(
                 account.getId(),
                 account.getAccountNumber(),
                 account.getCustomer() == null ? null : account.getCustomer().getId(),
                 account.getAccountType(),
                 account.getCurrency(),
-                Money.normalize(account.getBalance()),
-                account.availableBalance(),
+                balance,
+                Money.normalize(balance.add(account.getOverdraftLimit()).subtract(account.getHeldAmount())),
                 Money.normalize(account.getHeldAmount()),
                 Money.normalize(account.getOverdraftLimit()),
                 // Not normalised to two places: the whole point of the column is the fraction a

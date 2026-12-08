@@ -1407,4 +1407,40 @@ class CoreBankTestcontainersIT {
 
         assertThat(accountService.get(accountId).status()).isEqualTo(com.corebank.account.domain.AccountStatus.FROZEN);
     }
+
+    @Test
+    @Order(23)
+    @DisplayName("on Postgres, a deposit does not wait for another deposit's open transaction on the cash account")
+    void depositsDoNotQueueOnTheCashAccountOnPostgres() throws Exception {
+        // Every deposit posts a leg against the one rupee cash account, which used to be locked until
+        // commit: at 60 load-test users, 87% of the lock waits in money movement were on that row.
+        UUID first = UUID.fromString(fundedAccount(new BigDecimal("100.00")));
+        UUID second = UUID.fromString(fundedAccount(new BigDecimal("100.00")));
+        var executor = java.util.concurrent.Executors.newSingleThreadExecutor();
+        com.corebank.common.security.Actor teller = com.corebank.common.security.Actor.system("hot-row-test");
+        try {
+            new org.springframework.transaction.support.TransactionTemplate(transactionManager).executeWithoutResult(status -> {
+                com.corebank.common.security.Actors.runAs(teller, () -> transactionService.deposit(first,
+                        new com.corebank.transaction.dto.AmountRequest(new BigDecimal("10.00"), "INR", "Hot row"),
+                        "tc-hot-row-" + UUID.randomUUID()));
+                try {
+                    executor.submit(() -> com.corebank.common.security.Actors.runAs(teller, () -> transactionService.deposit(second,
+                            new com.corebank.transaction.dto.AmountRequest(new BigDecimal("20.00"), "INR", "Hot row"),
+                            "tc-hot-row-" + UUID.randomUUID()))).get(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (Exception ex) {
+                    throw new AssertionError("the second deposit waited for the first one's transaction", ex);
+                }
+            });
+        } finally {
+            executor.shutdownNow();
+        }
+        assertThat(accountService.get(first).balance()).isEqualByComparingTo("110.00");
+        assertThat(accountService.get(second).balance()).isEqualByComparingTo("120.00");
+
+        // And the books still add up: debits equal credits, every customer balance equals its entries.
+        given().header("Authorization", "Bearer " + adminToken)
+                .get("/admin/ledger-check")
+                .then().statusCode(200)
+                .body("clean", equalTo(true));
+    }
 }

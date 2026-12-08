@@ -304,8 +304,34 @@ carry a `normal_balance`, which is what makes one direction mean "more" on one a
   `DEBIT`. Money in debits it.
 
 So a deposit debits cash and credits the customer. A withdrawal does the reverse. A transfer
-between two customer accounts never touches cash at all. That single rule — in
-`Account.applyEntry` — is why the arithmetic stays right without special cases per operation.
+between two customer accounts never touches cash at all. That single rule is why the arithmetic
+stays right without special cases per operation: `Account.applyEntry` applies it to a customer's
+running balance, and the ledger sum applies it to the bank's own accounts.
+
+**The bank's own accounts keep no running balance; their ledger is their balance.** Every deposit
+and withdrawal posts a leg against the one cash account in its currency, and used to lock that row
+and add to it, holding the lock until commit. So every cash posting in a currency, for every
+customer, queued on one row. FX transfers did the same to the position accounts, and interest to
+the expense account.
+
+Measured with `k6/money-movement.js` at 60 users, both builds back to back on the same machine and
+database, with Postgres's waiting sessions sampled twice a second:
+
+| 60 users | Before: p95 / p99 | After: p95 / p99 |
+|---|---|---|
+| Deposit | 39.4 / 117.8 ms | 18.7 / 30.1 ms |
+| Withdrawal | 42.2 / 106.7 ms | 20.7 / 34.7 ms |
+| Transfer, which never touched the cash row | 26.5 / 61.0 ms | 21.8 / 33.1 ms |
+| Sessions seen waiting on a row lock | 71, 87% of them on the cash row, up to 13 at once | 0 |
+
+Deposits and withdrawals were half again slower than transfers at p95 and twice at p99; now they
+match them. The rest of the before-lock-waits were two users picking the same test account.
+Now a posting writes nothing to an internal account's row and takes no lock on it; its legs record
+no balance after them (`balance_after` is null, and the UI shows a dash). Its balance is the sum of
+its entries, read by `AccountService.balanceOf` wherever one is shown: a general-ledger account
+read through the API, the FX position report and its close. That sum reads every entry the account
+has, so it is for those occasional reads, never on a posting's path. Customer accounts are
+unchanged: a running balance, locked and checked on every posting.
 
 Ledger entries are append-only, and reversal is what that buys. Undoing a posting does not
 edit it and does not delete it: `POST /api/v1/transactions/{reference}/reversal` writes a new
@@ -1050,7 +1076,7 @@ no error anywhere. Closed accounts holding stranded interest went unreported for
 | Check | Rule |
 | --- | --- |
 | `LEDGER_BALANCED` | Debits equal credits across the whole ledger, in each currency |
-| `BALANCE_MATCHES_LEDGER` | Every account's balance equals the sum of its ledger entries |
+| `BALANCE_MATCHES_LEDGER` | Every customer account's balance equals the sum of its ledger entries. Internal accounts keep no running total to check: their balance *is* the sum |
 | `HELD_MATCHES_HOLDS` | Every account's held amount equals its active holds |
 | `CLOSED_ACCOUNTS_EMPTY` | A closed account holds no money, no holds and no payable interest |
 | `CLOSED_CUSTOMERS_HAVE_NO_OPEN_ACCOUNTS` | A closed customer holds no open account |

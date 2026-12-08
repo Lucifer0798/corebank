@@ -81,8 +81,9 @@ class FxPositionTest {
                 key);
     }
 
+    /** From the ledger, as the application reads it: postings no longer write an internal account's row. */
     private BigDecimal balanceOf(String accountNumber) {
-        return accounts.findByAccountNumber(accountNumber).orElseThrow().getBalance();
+        return accountService.balanceOf(accounts.findByAccountNumber(accountNumber).orElseThrow());
     }
 
     @Test
