@@ -67,14 +67,15 @@ class AccountTest {
         }
 
         @Test
-        @DisplayName("debits raise the cash account, whose normal balance is the other way round")
-        void debitRaisesAssetBalance() {
+        @DisplayName("a posting does not write the cash account's row: its ledger is its balance")
+        void anInternalAccountIsNotWritten() {
+            // So no posting has to lock it. How its ledger nets out, debits raising cash, is
+            // InternalAccountBalanceTest's.
             Account cash = cashAccount("1000.00");
 
-            assertThat(cash.applyEntry(EntryDirection.DEBIT, new BigDecimal("500.00")))
-                    .isEqualByComparingTo("1500.00");
-            assertThat(cash.applyEntry(EntryDirection.CREDIT, new BigDecimal("200.00")))
-                    .isEqualByComparingTo("1300.00");
+            assertThat(cash.applyEntry(EntryDirection.DEBIT, new BigDecimal("500.00"))).isNull();
+            assertThat(cash.applyEntry(EntryDirection.CREDIT, new BigDecimal("200.00"))).isNull();
+            assertThat(cash.getBalance()).isEqualByComparingTo("1000.00");
         }
 
         @Test
@@ -104,12 +105,12 @@ class AccountTest {
         }
 
         @Test
-        @DisplayName("the internal cash account may run negative; the bank funds it")
-        void internalAccountsMayGoNegative() {
+        @DisplayName("nothing is refused on an internal account, however large: the bank funds it")
+        void anInternalAccountRefusesNothing() {
             Account cash = cashAccount("0.00");
 
-            assertThat(cash.applyEntry(EntryDirection.CREDIT, new BigDecimal("750.00")))
-                    .isEqualByComparingTo("-750.00");
+            assertThat(cash.applyEntry(EntryDirection.CREDIT, new BigDecimal("750.00"))).isNull();
+            assertThat(cash.getBalance()).isEqualByComparingTo("0.00");
         }
     }
 

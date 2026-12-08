@@ -226,6 +226,14 @@ public class Account extends AuditableEntity {
      * silently is different from correcting the bank's own arithmetic.
      */
     public BigDecimal applyEntry(EntryDirection direction, BigDecimal amount, boolean allowOverdraw) {
+        if (!isCustomerAccount()) {
+            // An internal account keeps no running balance: its ledger entries are its balance (see
+            // AccountService.balanceOf). Maintaining one made every deposit and withdrawal in a
+            // currency write, and so lock until commit, the one cash account in that currency: at 60
+            // load-test users, 87% of the lock waits in money movement were on that single row.
+            // Nothing is checked or changed here, and the leg records no balance after it.
+            return null;
+        }
         BigDecimal signed = direction == normalBalance ? amount : amount.negate();
         BigDecimal updated = Money.normalize(balance.add(signed));
 

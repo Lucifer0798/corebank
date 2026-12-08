@@ -20,6 +20,7 @@ import com.corebank.config.CacheConfig;
 import com.corebank.config.CoreBankProperties;
 import com.corebank.customer.domain.Customer;
 import com.corebank.customer.service.CustomerService;
+import com.corebank.transaction.repository.LedgerEntryRepository;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -52,6 +53,7 @@ public class AccountService {
     private final List<AccountClosureCheck> closureChecks;
     private final AccountStatusChangeRepository statusChanges;
     private final CacheManager cacheManager;
+    private final LedgerEntryRepository entries;
 
     public AccountService(AccountRepository accounts,
                           CustomerService customerService,
@@ -59,10 +61,12 @@ public class AccountService {
                           CoreBankProperties properties,
                           List<AccountClosureCheck> closureChecks,
                           AccountStatusChangeRepository statusChanges,
-                          CacheManager cacheManager) {
+                          CacheManager cacheManager,
+                          LedgerEntryRepository entries) {
         this.accounts = accounts;
         this.statusChanges = statusChanges;
         this.cacheManager = cacheManager;
+        this.entries = entries;
         this.customerService = customerService;
         this.sequences = sequences;
         this.properties = properties;
@@ -140,7 +144,25 @@ public class AccountService {
     @Cacheable(cacheNames = CacheConfig.ACCOUNTS_CACHE, key = "#accountId")
     @Transactional(readOnly = true)
     public AccountResponse get(UUID accountId) {
-        return AccountResponse.from(require(accountId));
+        Account account = require(accountId);
+        return AccountResponse.from(account, balanceOf(account));
+    }
+
+    /**
+     * What an account holds. A customer account's running balance, kept up to date by every posting
+     * under that account's row lock. An internal account's ledger, summed: postings no longer write its
+     * row (see {@link Account#applyEntry}), which is what stopped them all queueing behind it.
+     *
+     * <p>The sum reads every entry the account has, so it is for the occasional read -- an admin
+     * looking at a general-ledger account, the FX position report and its close -- not for anything on
+     * a posting's path.
+     */
+    @Transactional(readOnly = true)
+    public BigDecimal balanceOf(Account account) {
+        if (account.isCustomerAccount()) {
+            return Money.normalize(account.getBalance());
+        }
+        return Money.normalize(entries.ledgerBalance(account.getId(), account.getNormalBalance()));
     }
 
     @Transactional(readOnly = true)
@@ -311,7 +333,7 @@ public class AccountService {
      * by name -- choosing between two rupee cash accounts arbitrarily would be worse than stopping.
      */
     public Account internalAccount(AccountType type, String currency) {
-        List<Account> found = accounts.findInternalForUpdate(type, currency);
+        List<Account> found = accounts.findInternal(type, currency);
         if (found.isEmpty()) {
             throw new BusinessRuleException("CURRENCY_NOT_SUPPORTED",
                     "This bank holds no " + type + " account in " + currency);

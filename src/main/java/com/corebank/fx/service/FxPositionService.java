@@ -81,7 +81,7 @@ public class FxPositionService {
 
         for (Account position : positionAccounts()) {
             String currency = position.getCurrency();
-            BigDecimal balance = Money.normalize(position.getBalance());
+            BigDecimal balance = accountService.balanceOf(position);
             BigDecimal rate = rateToReporting(currency);
             BigDecimal valued = valueIn(balance, rate);
 
@@ -153,8 +153,9 @@ public class FxPositionService {
     /** What the reserve account currently says the book is worth. */
     @Transactional(readOnly = true)
     public BigDecimal markCarried() {
+        // From the ledger: postings no longer write an internal account's row.
         return accounts.findByAccountNumber(REVALUATION_ACCOUNT)
-                .map(Account::getBalance)
+                .map(accountService::balanceOf)
                 .orElse(BigDecimal.ZERO);
     }
 

@@ -1,5 +1,18 @@
 const CURRENCY_FORMATTERS = new Map<string, Intl.NumberFormat>();
 
+/**
+ * A balance after a posting, which a general-ledger leg no longer has: the bank's internal accounts
+ * keep no running balance (their ledger is their balance), so their legs carry none. Shown as a dash,
+ * not formatted, since Intl formats null as zero and the cash account would read as empty.
+ */
+export function formatBalanceAfter(amount: number | null, currency = "INR"): string {
+  return amount === null ? EM_DASH : formatAmount(amount, currency);
+}
+
+const EM_DASH = String.fromCodePoint(0x2014);
+
+export const NO_RUNNING_BALANCE = "General-ledger accounts keep no running balance; the ledger is their balance";
+
 export function formatAmount(amount: number, currency = "INR"): string {
   let formatter = CURRENCY_FORMATTERS.get(currency);
   if (!formatter) {

@@ -161,7 +161,10 @@ class TransactionServiceTest {
         assertThat(response.legs().get(0).direction()).isEqualTo(EntryDirection.DEBIT);
         assertThat(response.legs().get(1).direction()).isEqualTo(EntryDirection.CREDIT);
         assertThat(response.legs().get(1).balanceAfter()).isEqualByComparingTo("1250.00");
-        assertThat(cash.getBalance()).isEqualByComparingTo("50250.00");
+        // The cash account keeps no running balance: its leg records none, and its row is not written,
+        // which is what stops every deposit in the currency queueing behind it.
+        assertThat(response.legs().get(0).balanceAfter()).isNull();
+        assertThat(cash.getBalance()).isEqualByComparingTo("50000.00");
         verify(eventPublisher).publishEvent(org.mockito.ArgumentMatchers.any(TransactionPostedEvent.class));
         assertThat(meterRegistry.counter("corebank.transactions.posted", "type", "DEPOSIT", "currency", "INR")
                 .count()).isEqualTo(1.0);
@@ -176,7 +179,8 @@ class TransactionServiceTest {
         assertThat(response.type()).isEqualTo(TransactionType.WITHDRAWAL);
         assertThat(response.legs().get(0).direction()).isEqualTo(EntryDirection.DEBIT);
         assertThat(response.legs().get(0).balanceAfter()).isEqualByComparingTo("600.00");
-        assertThat(cash.getBalance()).isEqualByComparingTo("49600.00");
+        assertThat(response.legs().get(1).balanceAfter()).isNull();
+        assertThat(cash.getBalance()).isEqualByComparingTo("50000.00");
     }
 
     @Test

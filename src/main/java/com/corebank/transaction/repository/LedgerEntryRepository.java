@@ -88,4 +88,9 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> 
     BigDecimal netMovementSince(@Param("accountId") UUID accountId,
                                 @Param("normal") com.corebank.account.domain.EntryDirection normal,
                                 @Param("from") Instant from);
+
+    /** An account's whole ledger, netted: what an internal account's balance is. */
+    default BigDecimal ledgerBalance(UUID accountId, com.corebank.account.domain.EntryDirection normal) {
+        return netMovementSince(accountId, normal, Instant.EPOCH);
+    }
 }

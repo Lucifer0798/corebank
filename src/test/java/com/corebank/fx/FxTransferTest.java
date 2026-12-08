@@ -81,11 +81,12 @@ class FxTransferTest {
                 new AmountRequest(new BigDecimal("100000.00"), "INR", "Funding"), "fx-fund-" + n);
     }
 
+    /** From the ledger, as the application reads it: postings no longer write an internal account's row. */
     private BigDecimal positionIn(String currency) {
-        return accounts.findAll().stream()
+        return accountService.balanceOf(accounts.findAll().stream()
                 .filter(a -> a.getAccountType() == AccountType.FX_POSITION_GL)
                 .filter(a -> a.getCurrency().equals(currency))
-                .findFirst().orElseThrow().getBalance();
+                .findFirst().orElseThrow());
     }
 
     private TransactionResponse sendRupees(String amount, String key) {

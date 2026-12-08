@@ -1,0 +1,15 @@
+-- Internal (general-ledger) accounts no longer keep a running balance.
+--
+-- Every deposit and withdrawal posts a leg against the one cash account in its currency, and used to
+-- lock that row and add to its balance, holding the lock until commit. So all of them, for every
+-- customer, queued on a single row: at 60 load-test users, 87% of the lock waits in money movement
+-- were on it, up to 13 at once. FX transfers did the same to the position accounts, and interest to
+-- the expense account.
+--
+-- Now a posting writes nothing to an internal account's row. Its balance is its ledger entries,
+-- summed when it is read (AccountService.balanceOf). Its legs carry no balance-after, since there is
+-- no running total to record, which is what this changes: customer legs still always have one.
+--
+-- account.balance on an internal account is no longer maintained, and stays at whatever it was when
+-- this ran. Nothing reads it, and the ledger check holds only customer balances to their entries.
+ALTER TABLE ledger_entry ALTER COLUMN balance_after DROP NOT NULL;

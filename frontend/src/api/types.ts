@@ -142,7 +142,8 @@ export interface TransactionLeg {
   amount: number;
   /** This leg's own currency -- its account's. On an FX transfer, not the transaction's for half the legs. */
   currency: string;
-  balanceAfter: number;
+  /** Null on a general-ledger leg: the bank's internal accounts keep no running balance. */
+  balanceAfter: number | null;
 }
 
 export interface Transaction {
@@ -254,7 +255,8 @@ export interface StatementLine {
   type: TransactionType;
   direction: EntryDirection;
   signedAmount: number;
-  balanceAfter: number;
+  /** Null on a general-ledger account's statement: it keeps no running balance. */
+  balanceAfter: number | null;
   description: string | null;
   postedAt: string;
 }

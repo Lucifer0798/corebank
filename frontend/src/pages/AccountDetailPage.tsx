@@ -20,7 +20,7 @@ import {
 import type { Account, ScheduleFrequency } from "../api/types";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { StatusPill } from "../components/StatusPill";
-import { formatAmount, formatCalendarDate, formatDateTime } from "../format";
+import { formatAmount, formatCalendarDate, formatDateTime, formatBalanceAfter, NO_RUNNING_BALANCE } from "../format";
 import { isAdmin, isStaff, rolesFromAccessToken } from "../auth/roles";
 import { AccountStatusCard } from "../components/AccountStatusCard";
 import { HoldsCard } from "../components/HoldsCard";
@@ -124,7 +124,9 @@ export function AccountDetailPage() {
                 <td className={`amount ${line.signedAmount < 0 ? "amount--negative" : "amount--positive"}`}>
                   {formatAmount(line.signedAmount, account.currency)}
                 </td>
-                <td className="amount">{formatAmount(line.balanceAfter, account.currency)}</td>
+                <td className="amount" title={line.balanceAfter === null ? NO_RUNNING_BALANCE : undefined}>
+                  {formatBalanceAfter(line.balanceAfter, account.currency)}
+                </td>
               </tr>
             ))}
             {statement && statement.content.length === 0 && (
