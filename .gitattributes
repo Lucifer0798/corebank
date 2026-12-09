@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+# Shell scripts run in Linux containers, mounted straight from a Windows checkout: a CRLF ending
+# there is a syntax error.
+*.sh text eol=lf

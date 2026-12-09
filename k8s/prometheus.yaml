@@ -30,6 +30,8 @@ spec:
           args:
             - --config.file=/etc/prometheus/prometheus.yml
             - --storage.tsdb.path=/prometheus
+            # The address an alert email links back to: the port-forward deploy.sh prints.
+            - --web.external-url=http://localhost:9090
           ports:
             - containerPort: 9090
           readinessProbe:

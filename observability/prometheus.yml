@@ -5,6 +5,12 @@ global:
 rule_files:
   - alerts.yml
 
+# Where what fires is sent: Alertmanager, which emails it (alertmanager.yml).
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+
 scrape_configs:
   - job_name: corebank
     metrics_path: /actuator/prometheus

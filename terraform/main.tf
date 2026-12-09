@@ -119,8 +119,26 @@ resource "terraform_data" "prometheus_config" {
   }
 }
 
+# Alertmanager's config and the script that fills in the mail server, from observability/ for the
+# same reason: the files compose mounts and CI's amtool checks.
+resource "terraform_data" "alertmanager_config" {
+  depends_on = [terraform_data.realm_configmap]
+
+  triggers_replace = [
+    kind_cluster.corebank.id,
+    filesha256("${path.root}/../observability/alertmanager.yml"),
+    filesha256("${path.root}/../observability/alertmanager-start.sh"),
+  ]
+
+  provisioner "local-exec" {
+    command     = "kubectl create configmap alertmanager-config -n corebank --from-file=alertmanager.yml=observability/alertmanager.yml --from-file=alertmanager-start.sh=observability/alertmanager-start.sh --dry-run=client -o yaml | kubectl apply -f -"
+    interpreter = var.shell_interpreter
+    working_dir = "${path.root}/.."
+  }
+}
+
 resource "terraform_data" "manifests" {
-  depends_on = [terraform_data.realm_configmap, terraform_data.prometheus_config]
+  depends_on = [terraform_data.realm_configmap, terraform_data.prometheus_config, terraform_data.alertmanager_config]
 
   triggers_replace = [
     kind_cluster.corebank.id,
@@ -148,6 +166,21 @@ resource "terraform_data" "prometheus_reload" {
 
   provisioner "local-exec" {
     command     = "kubectl rollout restart deployment/prometheus -n corebank && kubectl rollout status deployment/prometheus -n corebank --timeout=${var.rollout_timeout}"
+    interpreter = var.shell_interpreter
+    working_dir = path.root
+  }
+}
+
+# Alertmanager likewise reads its config only at start.
+resource "terraform_data" "alertmanager_reload" {
+  depends_on = [terraform_data.app_rollout]
+
+  triggers_replace = [
+    terraform_data.alertmanager_config.id,
+  ]
+
+  provisioner "local-exec" {
+    command     = "kubectl rollout restart deployment/alertmanager -n corebank && kubectl rollout status deployment/alertmanager -n corebank --timeout=${var.rollout_timeout}"
     interpreter = var.shell_interpreter
     working_dir = path.root
   }

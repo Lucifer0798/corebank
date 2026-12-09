@@ -60,7 +60,8 @@ tier that categorises transactions off the same Kafka feed, with the model track
 docker compose up --build
 ```
 
-Brings up PostgreSQL, Keycloak, Redis, Kafka, Kafka UI, OpenSearch, Prometheus, Tempo, Grafana,
+Brings up PostgreSQL, Keycloak, Redis, Kafka, Kafka UI, OpenSearch, Prometheus, Alertmanager,
+Mailpit, Tempo, Grafana,
 the spending-insights service and the application together. First build takes a few minutes.
 Once it's up:
 
@@ -74,6 +75,8 @@ Once it's up:
 | OpenSearch | <http://localhost:9200> — `curl localhost:9200/corebank-transactions/_search` to see the raw documents |
 | Grafana | <http://localhost:3000> (no login needed) — the **CoreBank Overview** dashboard, and every request's trace under Explore → Tempo |
 | Prometheus | <http://localhost:9090> |
+| Alertmanager | <http://localhost:9093> — what is firing, and silences |
+| Mailpit | <http://localhost:8025> — the inbox every [alert email](#alerts) lands in locally |
 | PostgreSQL | `localhost:5433` (not 5432 — see below) |
 | Redis | `localhost:6379` |
 
@@ -232,6 +235,7 @@ kubectl port-forward svc/app -n corebank 8080:8080
 kubectl port-forward svc/app -n corebank 9091:9091
 kubectl port-forward svc/keycloak -n corebank 8081:8080
 kubectl port-forward svc/prometheus -n corebank 9090:9090
+kubectl port-forward svc/mailpit -n corebank 8025:8025
 ```
 
 Reach it exactly like the Docker Compose stack — same ports, same demo logins — once these are
@@ -246,6 +250,13 @@ files outside `k8s/`. The scrape targets work unchanged, since the Services are 
 `insights` here too. A config change restarts Prometheus, which reads it only at start.
 `KubernetesPrometheusTest` checks every scrape target is a Service on that port, the image matches
 compose, and both deploy paths load the real files.
+
+**Alerts are emailed here too.** [k8s/alertmanager.yaml](k8s/alertmanager.yaml) runs the same
+Alertmanager and Mailpit as compose, from the same files, loaded into the `alertmanager-config`
+ConfigMap the same way. Mail goes to Mailpit unless an `alertmanager-email` Secret names a real
+server, with the [`ALERT_*` keys](#where-the-email-goes); the manifest's header shows the command.
+`AlertmanagerWiringTest` keeps the images, the start script, the variables and both deploy paths
+in step with compose.
 
 Two limits: its data is an `emptyDir`, so history goes with the pod (fine for kind; a real cluster
 wants a volume), and there is no Grafana or Tempo here, so traces exported by the app still go
@@ -1519,10 +1530,16 @@ customer or account data.
 
 #### Alerts
 
-Prometheus evaluates eight rules from [`observability/alerts.yml`](observability/alerts.yml) and
-shows them on its Alerts page, <http://localhost:9090/alerts>. **Nothing sends them anywhere
-yet.** Email, Slack or paging is still to be chosen, and means adding an Alertmanager beside
-Prometheus.
+Prometheus evaluates eight rules from [`observability/alerts.yml`](observability/alerts.yml),
+shows them on its Alerts page, <http://localhost:9090/alerts>, and sends what fires to
+Alertmanager, which **emails it** ([`observability/alertmanager.yml`](observability/alertmanager.yml)).
+Locally the mail lands in Mailpit, <http://localhost:8025>, and goes no further.
+
+- One email per alert, with every label that is firing in it: a night of failing tasks is one mail
+  naming the tasks.
+- The subject says `[CoreBank critical]` or `[CoreBank warning]`, by the rule's severity.
+- A second email says when it has cleared.
+- While it lasts, a critical alert is mailed again every hour, a warning every four hours.
 
 | Alert | Severity | Fires when | What to do |
 |---|---|---|---|
@@ -1582,6 +1599,47 @@ docker run --rm -v "$PWD/observability:/etc/prometheus:ro" -w /etc/prometheus --
 
 `promtool` takes a metric's name on trust, and Micrometer adds units and suffixes on the way out,
 so `AlertRulesTest` checks every metric a rule names is one the application really exports.
+
+#### Where the email goes
+
+Alertmanager reads no environment variables itself, so
+[`alertmanager-start.sh`](observability/alertmanager-start.sh) fills them into the config as it
+starts. Put them in `.env`, which Git ignores, and `docker compose up -d alertmanager`:
+
+| Variable | Default | |
+|---|---|---|
+| `ALERT_EMAIL_TO` | `oncall@corebank.local` | Who gets it. Commas for several |
+| `ALERT_EMAIL_FROM` | `corebank-alerts@corebank.local` | |
+| `ALERT_SMTP_HOST` | `mailpit:1025` | The mail server, as `host:port` |
+| `ALERT_SMTP_USERNAME` | none | Leave unset if the server needs no login |
+| `ALERT_SMTP_PASSWORD` | none | Written to a file of its own, never into the config |
+| `ALERT_SMTP_REQUIRE_TLS` | `true`, or `false` for Mailpit | Alertmanager only uses TLS when told it must, so a real server without this would get the password in the clear |
+
+The script refuses to start on a value that would break the config, such as a quote in an address
+or a host without a port, rather than start without mail. Addresses are plain `name@domain`; the
+`Name <address>` form is not accepted.
+
+The config is tested too. [`test-alertmanager.sh`](observability/test-alertmanager.sh) runs in the
+Alertmanager image, in CI's Alert rules job: the config loads for Mailpit and for a real server, the
+script refuses bad values, and every rule reaches the receiver its severity names, so a new rule
+with a severity no route knows fails the build instead of landing with the warnings.
+
+```bash
+docker run --rm -v "$PWD/observability:/etc/alertmanager:ro" --entrypoint sh prom/alertmanager:v0.35.1 /etc/alertmanager/test-alertmanager.sh
+```
+
+`AlertDeliveryIT` sends alerts through the real config and start script to a Mailpit that asks for
+a login, and reads what arrives: the recipients, the subject, the resolved mail.
+
+Three limits:
+
+- **A resolved email while `CoreBankDown` fires means the evidence went away, not the problem.**
+  With the app down there is nothing to scrape, so its other alerts clear, the ledger alert
+  included. Check again once the app is back.
+- **Nothing mails you if Prometheus or Alertmanager stops.** No rule can report its own evaluator
+  being down. Alertmanager's page and Prometheus's Alerts page are where to look.
+- **Alertmanager forgets on restart** what it has sent and any silences, kept in a container
+  directory, so an alert still firing may be mailed again.
 
 ### CI and security scanning
 

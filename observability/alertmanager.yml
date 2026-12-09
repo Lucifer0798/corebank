@@ -1,0 +1,51 @@
+# Where a firing alert goes: an email. Prometheus evaluates the rules in alerts.yml and sends what
+# fires here; this file decides who hears about it and how often.
+#
+# The ${...} values are filled in from the environment when Alertmanager starts, by
+# alertmanager-start.sh, since Alertmanager reads no environment variables itself. Left unset, mail
+# goes to Mailpit, the local inbox compose and the kind cluster run beside it
+# (http://localhost:8025), and nothing leaves the machine. The README's Alerts section lists the
+# variables for a real mail server.
+#
+# test-alertmanager.sh checks this file loads and that every rule in alerts.yml reaches the receiver
+# its severity names. AlertDeliveryIT sends alerts through it to a real Mailpit.
+global:
+  smtp_smarthost: '${ALERT_SMTP_HOST}'
+  smtp_from: '${ALERT_EMAIL_FROM}'
+  # No username means no login, which is what Mailpit wants. The password is never in this file:
+  # the start script writes it to its own file, so no character in it can break the YAML.
+  smtp_auth_username: '${ALERT_SMTP_USERNAME}'
+  smtp_auth_password_file: '${ALERT_SMTP_PASSWORD_FILE}'
+  smtp_require_tls: ${ALERT_SMTP_REQUIRE_TLS}
+
+route:
+  receiver: warning
+  # One email per alert, not per label: a task failing every night arrives as one mail naming the
+  # tasks, not one mail each.
+  group_by: [alertname]
+  # Long enough for alerts that fire together, say every background task at once, to share a mail.
+  group_wait: 30s
+  # How soon a change to a group already mailed is sent: another label joining, or the alert
+  # resolving. Mail is only sent when something changed; an unchanged alert waits for repeat_interval.
+  group_interval: 2m
+  repeat_interval: 4h
+  routes:
+    # The app down, or the books not adding up: worth repeating sooner, and marked in the subject.
+    - matchers: [severity = "critical"]
+      receiver: critical
+      repeat_interval: 1h
+
+receivers:
+  - name: critical
+    email_configs:
+      - to: '${ALERT_EMAIL_TO}'
+        # Email's default is to say nothing when an alert clears.
+        send_resolved: true
+        headers:
+          Subject: '[CoreBank critical] {{ template "email.default.subject" . }}'
+  - name: warning
+    email_configs:
+      - to: '${ALERT_EMAIL_TO}'
+        send_resolved: true
+        headers:
+          Subject: '[CoreBank warning] {{ template "email.default.subject" . }}'
