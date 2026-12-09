@@ -1,8 +1,8 @@
 # What should get someone's attention, evaluated by Prometheus (prometheus.yml loads this file).
 #
-# Nothing sends these anywhere yet. They show on Prometheus's Alerts page
-# (http://localhost:9090/alerts). Email, Slack or paging is a choice still to be made, and is an
-# Alertmanager added beside Prometheus once it is.
+# What fires is emailed by Alertmanager (alertmanager.yml), and shows on Prometheus's Alerts page
+# (http://localhost:9090/alerts). Every rule needs a severity label, critical or warning: it decides
+# the email's subject and how often it repeats, and test-alertmanager.sh fails on any other.
 #
 # alerts.test.yml proves each one fires when it should and stays quiet when it should not. Run it
 # with promtool (see the README's Observability section). AlertRulesTest checks every metric named

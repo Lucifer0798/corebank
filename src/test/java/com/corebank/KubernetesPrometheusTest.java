@@ -48,7 +48,7 @@ class KubernetesPrometheusTest {
     }
 
     @Test
-    @DisplayName("every target Prometheus scrapes is a Service in the cluster, on that port")
+    @DisplayName("every target Prometheus scrapes, and the Alertmanager it sends to, is a Service in the cluster, on that port")
     void everyScrapeTargetIsAService() throws IOException {
         List<String> services = new ArrayList<>();
         for (Path manifest : Files.newDirectoryStream(Path.of("k8s"), "*.yaml")) {
@@ -72,7 +72,16 @@ class KubernetesPrometheusTest {
             }
         }
 
-        assertThat(targets).isNotEmpty();
+        // And where it sends what fires.
+        for (Object alertmanager : list(map(config.get("alerting")).get("alertmanagers"))) {
+            for (Object group : list(map(alertmanager).get("static_configs"))) {
+                for (Object target : list(map(group).get("targets"))) {
+                    targets.add((String) target);
+                }
+            }
+        }
+
+        assertThat(targets).isNotEmpty().contains("alertmanager:9093");
         assertThat(services).containsAll(targets);
     }
 

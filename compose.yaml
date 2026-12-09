@@ -82,11 +82,44 @@ services:
 
   prometheus:
     image: prom/prometheus:v3.14.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # The address an alert email links back to. Without it the link names the container.
+      - --web.external-url=http://localhost:9090
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
     ports:
       - "9090:9090"
+
+  # Sends what Prometheus's rules fire as email (observability/alertmanager.yml). The ALERT_* values
+  # name a real mail server; unset, as they are here by default, mail goes to Mailpit below. Put them
+  # in .env, which Git ignores, rather than in this file. See the README's Alerts section.
+  alertmanager:
+    image: prom/alertmanager:v0.35.1
+    entrypoint: ["sh", "/etc/alertmanager/alertmanager-start.sh"]
+    command:
+      - --storage.path=/alertmanager
+      - --web.external-url=http://localhost:9093
+    environment:
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
+      ALERT_SMTP_HOST: ${ALERT_SMTP_HOST:-}
+      ALERT_SMTP_USERNAME: ${ALERT_SMTP_USERNAME:-}
+      ALERT_SMTP_PASSWORD: ${ALERT_SMTP_PASSWORD:-}
+      ALERT_SMTP_REQUIRE_TLS: ${ALERT_SMTP_REQUIRE_TLS:-}
+    volumes:
+      - ./observability/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./observability/alertmanager-start.sh:/etc/alertmanager/alertmanager-start.sh:ro
+    ports:
+      - "9093:9093"
+
+  # The local inbox: catches every alert email, at http://localhost:8025, and sends nothing on.
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "8025:8025"
 
   tempo:
     image: grafana/tempo:3.0.3

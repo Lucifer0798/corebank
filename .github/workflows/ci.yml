@@ -33,7 +33,8 @@ jobs:
       # running infrastructure rather than trusting config by inspection. GitHub's ubuntu-latest
       # runners ship Docker, so Testcontainers works with no extra setup.
       - name: Real-infrastructure integration tests (Testcontainers)
-        run: ./mvnw -B test -Dtest=CoreBankTestcontainersIT
+        # AlertDeliveryIT: an alert through the real Alertmanager config arrives as an email in Mailpit.
+        run: ./mvnw -B test -Dtest='CoreBankTestcontainersIT,AlertDeliveryIT'
 
       - name: Upload coverage report
         if: always()
@@ -124,6 +125,13 @@ jobs:
         run: |
           $PROMTOOL check config prometheus.yml
           $PROMTOOL test rules alerts.test.yml
+
+      # The Alertmanager image compose runs, likewise: its config loads, the start script refuses
+      # values that would break it, and every rule reaches the receiver its severity names.
+      - name: Alertmanager config loads, and every alert is routed
+        run: >-
+          docker run --rm -v ${{ github.workspace }}/observability:/etc/alertmanager:ro
+          --entrypoint sh prom/alertmanager:v0.35.1 /etc/alertmanager/test-alertmanager.sh
 
   docker:
     name: Docker image build and scan

@@ -1,0 +1,116 @@
+# Alertmanager, which emails what Prometheus's rules fire, and Mailpit, the inbox that catches it on a
+# local cluster. The same two compose runs, with the same files.
+#
+# Its config is observability/alertmanager.yml and the script that fills it in,
+# observability/alertmanager-start.sh, loaded into the alertmanager-config ConfigMap by deploy.sh and
+# Terraform (kustomize refuses files outside k8s/; see kustomization.yaml).
+#
+# Mail goes to Mailpit unless the optional alertmanager-email Secret names a real server. Its keys
+# are the ALERT_* variables the start script lists, for example:
+#
+#   kubectl create secret generic alertmanager-email -n corebank \
+#     --from-literal=ALERT_SMTP_HOST=smtp.example.com:587 --from-literal=ALERT_EMAIL_TO=oncall@example.com \
+#     --from-literal=ALERT_EMAIL_FROM=corebank@example.com --from-literal=ALERT_SMTP_USERNAME=... \
+#     --from-literal=ALERT_SMTP_PASSWORD=...
+#   kubectl rollout restart deployment/alertmanager -n corebank
+#
+# Its data, silences and what it has already sent, is an emptyDir: a restart forgets them, and may
+# mail an alert that is still firing a second time.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alertmanager
+  namespace: corebank
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: alertmanager }
+  template:
+    metadata:
+      labels: { app: alertmanager }
+    spec:
+      containers:
+        - name: alertmanager
+          # The version compose runs and CI's amtool checks the config with.
+          image: prom/alertmanager:v0.35.1
+          command: ["sh", "/etc/alertmanager/alertmanager-start.sh"]
+          args:
+            - --storage.path=/alertmanager
+            - --web.external-url=http://localhost:9093
+          envFrom:
+            - secretRef:
+                name: alertmanager-email
+                optional: true
+          ports:
+            - containerPort: 9093
+          readinessProbe:
+            httpGet: { path: /-/ready, port: 9093 }
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: { path: /-/healthy, port: 9093 }
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          resources:
+            requests: { memory: 32Mi, cpu: 10m }
+            limits: { memory: 128Mi }
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alertmanager
+              readOnly: true
+            - name: data
+              mountPath: /alertmanager
+      volumes:
+        - name: config
+          configMap:
+            name: alertmanager-config
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  namespace: corebank
+spec:
+  selector: { app: alertmanager }
+  ports:
+    - port: 9093
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mailpit
+  namespace: corebank
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: mailpit }
+  template:
+    metadata:
+      labels: { app: mailpit }
+    spec:
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.34.1
+          ports:
+            - containerPort: 1025
+            - containerPort: 8025
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8025 }
+            periodSeconds: 5
+          resources:
+            requests: { memory: 16Mi, cpu: 10m }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mailpit
+  namespace: corebank
+spec:
+  selector: { app: mailpit }
+  ports:
+    - name: smtp
+      port: 1025
+    - name: web
+      port: 8025
