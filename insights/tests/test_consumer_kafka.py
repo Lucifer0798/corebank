@@ -4,7 +4,10 @@ test_consumer.py proves what _run does with each message using a stand-in for th
 What only a real broker shows is that this is how the real client behaves: that a message which
 is not JSON reaches _run as bytes it can skip, rather than raising out of the client's own
 iterator, which is what used to end the consumer for good; and that offsets really are committed,
-so a restart carries on after what was handled instead of from the start.
+so a restart carries on after what was handled instead of from the start. And that it reads
+messages compressed the way CoreBank compresses them: CoreBank's producer uses zstd, which the
+Kafka client can only decompress with an optional library, and without it every real event
+stopped the consumer while this file's own uncompressed messages went through.
 
 The store and categoriser are stand-ins; what is stored is test_store.py's concern.
 """
@@ -12,9 +15,12 @@ The store and categoriser are stand-ins; what is stored is test_store.py's conce
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
+import re
 import socket
 import uuid
+from pathlib import Path
 
 import pytest
 from aiokafka import AIOKafkaProducer
@@ -32,7 +38,7 @@ def _free_port() -> int:
 
 
 @pytest.fixture(scope="module")
-def bootstrap_servers():
+def kafka():
     # The same image CoreBank's own integration test uses. Bound to the same port inside and out,
     # so the address the broker advertises is the one this test can reach.
     port = _free_port()
@@ -53,7 +59,24 @@ def bootstrap_servers():
     )
     with container:
         wait_for_logs(container, "Kafka Server started", timeout=120)
-        yield f"localhost:{port}"
+        container.bootstrap_servers = f"localhost:{port}"
+        yield container
+
+
+@pytest.fixture(scope="module")
+def bootstrap_servers(kafka):
+    return kafka.bootstrap_servers
+
+
+# Where CoreBank's outbox relay sets how it compresses what it publishes.
+PRODUCER_CONFIG = (Path(__file__).resolve().parents[2]
+                   / "src/main/java/com/corebank/config/KafkaProducerConfig.java")
+
+
+def corebank_compression() -> str:
+    found = re.search(r'COMPRESSION_TYPE\s*=\s*"([a-z0-9]+)"', PRODUCER_CONFIG.read_text(encoding="utf-8"))
+    assert found, f"no COMPRESSION_TYPE in {PRODUCER_CONFIG}"
+    return found.group(1)
 
 
 class _Store:
@@ -117,6 +140,29 @@ async def test_a_malformed_message_does_not_stop_it(bootstrap_servers):
         # And Prometheus is told: two stored, one skipped as malformed.
         assert _counted("stored") - stored_before == 2
         assert _counted("malformed") - malformed_before == 1
+    finally:
+        await consumer.stop()
+
+
+async def test_it_reads_messages_compressed_the_way_corebank_compresses_them(kafka):
+    # Published by Kafka's own console producer, a Java client like CoreBank's, with CoreBank's
+    # codec, read from its source so a change there is tested here.
+    codec = corebank_compression()
+    topic, group = f"insights-test-{uuid.uuid4().hex}", f"insights-test-{uuid.uuid4().hex}"
+    lines = base64.b64encode(_event("TXN-COMPRESSED") + b"\n").decode()
+    exit_code, output = kafka.exec(["sh", "-c",
+        f"echo {lines} | base64 -d | /opt/kafka/bin/kafka-console-producer.sh"
+        f" --bootstrap-server localhost:{kafka.bootstrap_servers.rsplit(':', 1)[1]}"
+        f" --topic {topic} --compression-codec {codec}"])
+    assert exit_code == 0, output
+
+    store = _Store()
+    consumer = _consumer(kafka.bootstrap_servers, topic, group, store)
+    await consumer.start()
+    try:
+        await _until(lambda: "TXN-COMPRESSED" in store.references or not consumer.is_running)
+        assert consumer.is_running, f"the consumer stopped on a {codec}-compressed message"
+        assert store.references == ["TXN-COMPRESSED"]
     finally:
         await consumer.stop()
 

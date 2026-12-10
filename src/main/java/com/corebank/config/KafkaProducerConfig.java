@@ -43,6 +43,9 @@ public class KafkaProducerConfig {
 
     private static final int MAX_BLOCK_MS = 3_000;
     private static final int LINGER_MS = 10;
+    // Every consumer has to be able to decompress this. Insights' Kafka client needs a library for
+    // it (aiokafka[zstd] in insights/requirements.txt), and insights/tests/test_consumer_kafka.py
+    // reads this line to publish with the same codec, so a change here is tested there.
     private static final String COMPRESSION_TYPE = "zstd";
 
     @Bean

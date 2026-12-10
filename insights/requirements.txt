@@ -16,7 +16,10 @@
 fastapi>=0.141,<1.0
 uvicorn[standard]>=0.53,<1.0
 pydantic-settings>=2.15,<3
-aiokafka>=0.14,<1.0
+# [zstd]: CoreBank's producer compresses with zstd (KafkaProducerConfig), and without the codec
+# library the client cannot read a single real event. test_consumer_kafka.py publishes with
+# whatever codec that file names.
+aiokafka[zstd]>=0.14,<1.0
 asyncpg>=0.31,<1.0
 httpx>=0.28,<1.0
 PyJWT[crypto]>=2.14,<3
