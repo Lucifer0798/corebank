@@ -15,6 +15,7 @@ from decimal import Decimal
 
 import asyncpg
 import pytest
+from aiokafka.errors import CommitFailedError
 
 from prometheus_client import REGISTRY
 
@@ -191,11 +192,16 @@ class _Message:
 
 
 class _FakeKafka:
-    """Stands in for AIOKafkaConsumer in _run: yields the given messages, records each commit."""
+    """Stands in for AIOKafkaConsumer in _run: yields the given messages, records each commit.
 
-    def __init__(self, messages, journal: list) -> None:
+    A commit at an offset in `refused` raises what aiokafka raises when the group has moved the
+    partition to another member, as it does after evicting one that went quiet.
+    """
+
+    def __init__(self, messages, journal: list, refused=()) -> None:
         self._messages = messages
         self._journal = journal
+        self._refused = set(refused)
         self._position = None
 
     def __aiter__(self):
@@ -207,6 +213,8 @@ class _FakeKafka:
             yield message
 
     async def commit(self):
+        if self._position in self._refused:
+            raise CommitFailedError("the group has already rebalanced and assigned the partitions to another member")
         self._journal.append(("commit", self._position))
 
     async def stop(self):
@@ -253,9 +261,21 @@ class TestRun:
         return TransactionConsumer(bootstrap_servers="unused:9092", topic="unused", group_id="unused",
                                    store=store, categoriser=_StubCategoriser(), sleep=record_pause)
 
-    async def _run(self, consumer, messages, journal):
-        consumer._consumer = _FakeKafka(messages, journal)
+    async def _run(self, consumer, messages, journal, refused=()):
+        consumer._consumer = _FakeKafka(messages, journal, refused)
         await consumer._run()
+
+    async def test_a_commit_refused_after_the_group_moved_on_does_not_stop_it(self, journal, pauses):
+        # What stopped insights on 2026-12-10: Kafka, overloaded, evicted it while it was storing an
+        # event, and the commit after the store was refused. The partition's next owner is handed the
+        # same event, and storing is an upsert, so this is no reason to stop consuming.
+        consumer = self._consumer(_JournalStore(journal), pauses)
+        await self._run(consumer, [_Message(_encoded("TXN-A"), 0), _Message(_encoded("TXN-B"), 1)], journal,
+                        refused={0})
+
+        assert [ref for kind, ref in journal if kind == "stored"] == ["TXN-A", "TXN-B"]
+        assert [offset for kind, offset in journal if kind == "commit"] == [1]
+        assert pauses == []
 
     async def test_a_malformed_message_is_skipped_and_the_next_stored(self, journal, pauses):
         # It used to end the consuming task, and every restart ended it again on the same message.

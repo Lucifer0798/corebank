@@ -167,6 +167,51 @@ async def test_it_reads_messages_compressed_the_way_corebank_compresses_them(kaf
         await consumer.stop()
 
 
+class _HeldStore(_Store):
+    """Holds the first event in the store until released, the way a slow write would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.holding = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def upsert_entry(self, **row):
+        if not self.release.is_set():
+            self.holding.set()
+            await self.release.wait()
+        await super().upsert_entry(**row)
+
+
+async def test_it_carries_on_after_kafka_evicts_it_mid_event(kafka):
+    # What stopped insights on 2026-12-10. Kafka, starved of memory, stalled for longer than the
+    # consumer's session; once it woke, it evicted the consumer, and the commit after the event
+    # being stored was refused with CommitFailedError. Frozen here with docker pause, and the event
+    # finished the moment Kafka wakes, inside the window before the consumer rejoins.
+    topic, group = f"insights-test-{uuid.uuid4().hex}", f"insights-test-{uuid.uuid4().hex}"
+    await _publish(kafka.bootstrap_servers, topic, _event("TXN-HELD"), _event("TXN-NEXT"))
+
+    store = _HeldStore()
+    consumer = _consumer(kafka.bootstrap_servers, topic, group, store)
+    await consumer.start()
+    try:
+        await asyncio.wait_for(store.holding.wait(), 30)
+        container = kafka.get_wrapped_container()
+        container.pause()
+        try:
+            # Twice the default 10-second session.
+            await asyncio.sleep(20)
+        finally:
+            container.unpause()
+        store.release.set()
+
+        await _until(lambda: "TXN-NEXT" in store.references or not consumer.is_running, 60)
+        assert consumer.is_running, f"the consumer stopped: {consumer._task.exception()!r}"
+        # TXN-HELD may be stored twice, handed over again after the refused commit: an upsert.
+        assert set(store.references) == {"TXN-HELD", "TXN-NEXT"}
+    finally:
+        await consumer.stop()
+
+
 def _counted(outcome: str) -> float:
     return REGISTRY.get_sample_value("insights_events_total", {"outcome": outcome}) or 0.0
 

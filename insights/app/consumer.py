@@ -19,6 +19,12 @@ What happens when a message cannot be stored:
 
 Offsets are committed by hand, after each message is dealt with, not on a timer: a crash while
 waiting for the database then hands the same message to the next start instead of losing it.
+
+A commit Kafka refuses because the group has moved on is not a reason to stop. Kafka evicts a
+consumer it has not heard from within its session, which an overloaded broker can cause on its own
+by stalling, and the partition then belongs to whichever member rejoins first, this one included,
+starting from the last offset that was committed. So the message is handed over again and stored
+again, harmlessly: the upsert above. That refusal used to end the consumer, as on 2026-12-10.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from decimal import Decimal
 
 import asyncpg
 from aiokafka import AIOKafkaConsumer
+from aiokafka.errors import CommitFailedError
 
 from . import metrics
 from .model import Categoriser
@@ -120,7 +127,12 @@ class TransactionConsumer:
         try:
             async for message in self._consumer:
                 await self._process(message)
-                await self._consumer.commit()
+                try:
+                    await self._consumer.commit()
+                except CommitFailedError:
+                    log.warning("Kafka refused the commit after %s partition %s offset %s: the group rebalanced "
+                                "without this consumer. It rejoins, and the message is handed over again",
+                                message.topic, message.partition, message.offset)
         except asyncio.CancelledError:
             raise
         except Exception:

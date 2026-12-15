@@ -1460,6 +1460,18 @@ fails the same way every time and is logged and skipped. Offsets are committed b
 each message is dealt with, so a crash while waiting hands the message to the next start
 instead of losing it. Storing twice is harmless: the store upserts on (reference, account).
 
+**It reads what CoreBank publishes.** CoreBank's producer compresses with zstd, and insights'
+Kafka client could not decompress it without an optional library, so every real event stopped the
+consumer. `aiokafka[zstd]` installs it, and `test_consumer_kafka.py` publishes with whatever codec
+`KafkaProducerConfig` names.
+
+**Kafka evicting it is no longer the end of it.** A broker that stalls for longer than the
+consumer's 10-second session (an overloaded machine is enough) evicts it once it wakes, and the
+commit after the event in hand is refused with `CommitFailedError`. That ended the consumer, as it
+did on a starved Docker VM on 2026-12-10. Now it is logged (`Kafka refused the commit`) and the
+consumer carries on: it rejoins, and the uncommitted event is handed over again and upserted again.
+`test_consumer_kafka.py` reproduces it by pausing the broker mid-event.
+
 **`/health` says whether it is consuming.** It reports `consumer_running`, and answers 503 with
 status DOWN once the consumer has stopped for any reason, so the Kubernetes liveness probe, which
 reads it, restarts the pod.
