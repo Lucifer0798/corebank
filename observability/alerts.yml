@@ -35,7 +35,9 @@ groups:
 
       - alert: CoreBankOutboxStuck
         # Age, not count: a busy outbox holds many events, but a healthy one never holds an old one.
-        expr: max(corebank_outbox_oldest_waiting_age_seconds{job="corebank"}) > 300
+        # Live events only: a replay's rows describe the past and wait behind live ones, so a
+        # rebuild of search reads as hours old while nothing is wrong.
+        expr: max(corebank_outbox_oldest_waiting_age_seconds{job="corebank", kind="live"}) > 300
         for: 1m
         labels:
           severity: warning

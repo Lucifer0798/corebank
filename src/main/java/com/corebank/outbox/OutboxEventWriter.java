@@ -27,8 +27,15 @@ public class OutboxEventWriter {
         this.objectMapper = objectMapper;
     }
 
+    /** Something happening now. */
     public void write(OutboxAggregateType aggregateType, String topic, String key, Object payload) {
         String json = objectMapper.writeValueAsString(payload);
         repository.save(OutboxEvent.create(aggregateType, topic, key, json));
+    }
+
+    /** History re-sent by a replay or a search rebuild: sent after anything live that is waiting. */
+    public void writeReplay(OutboxAggregateType aggregateType, String topic, String key, Object payload) {
+        String json = objectMapper.writeValueAsString(payload);
+        repository.save(OutboxEvent.replay(aggregateType, topic, key, json));
     }
 }

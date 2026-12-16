@@ -4,10 +4,13 @@ import com.corebank.config.CoreBankProperties;
 import com.corebank.outbox.domain.OutboxEvent;
 import com.corebank.outbox.repository.OutboxEventRepository;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -66,6 +69,15 @@ public class OutboxRelay {
     @Transactional
     public void relay() {
         List<OutboxEvent> batch = repository.lockNextBatch(PageRequest.of(0, properties.batchSize()));
+        List<UUID> replays = batch.stream().filter(OutboxEvent::isReplay).map(OutboxEvent::getId).toList();
+        Set<UUID> superseded = replays.isEmpty() ? Set.of() : repository.supersededReplays(replays);
+        Predicate<OutboxEvent> isSuperseded = event -> event.isReplay() && superseded.contains(event.getId());
+        batch.stream().filter(isSuperseded).forEach(event -> {
+            event.markSuperseded();
+            log.debug("Did not relay outbox event {}: a newer live event for {} supersedes it",
+                    event.getId(), event.getEventKey());
+        });
+        batch = batch.stream().filter(isSuperseded.negate()).toList();
         // Fire every send in the batch before waiting on any of them. The producer pipelines
         // these onto the wire concurrently -- and, with idempotence on (the client default),
         // still preserves per-partition order even though nothing here waits between sends --

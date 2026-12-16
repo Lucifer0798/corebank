@@ -60,7 +60,7 @@ public class OutboxBackfillService {
         do {
             slice = transactionRepository.findByPostedAtBetween(since, until, page);
             for (BankTransaction transaction : slice) {
-                outbox.write(OutboxAggregateType.TRANSACTION, TransactionEventPublisher.TOPIC,
+                outbox.writeReplay(OutboxAggregateType.TRANSACTION, TransactionEventPublisher.TOPIC,
                         transaction.getReference(), TransactionPostedEvent.replayOf(transaction));
             }
             count += slice.getNumberOfElements();
@@ -78,7 +78,7 @@ public class OutboxBackfillService {
         do {
             slice = customerRepository.findByUpdatedAtBetween(since, until, page);
             for (Customer customer : slice) {
-                outbox.write(OutboxAggregateType.CUSTOMER, CustomerEventPublisher.TOPIC,
+                outbox.writeReplay(OutboxAggregateType.CUSTOMER, CustomerEventPublisher.TOPIC,
                         customer.getId().toString(), CustomerChangedEvent.from(customer));
             }
             count += slice.getNumberOfElements();

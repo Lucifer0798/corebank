@@ -21,9 +21,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
- * The outbox's backlog, measured from the table. The relay is off in the test suite, so the shared
- * database holds unsent events from other tests; these tests plant one far older than any of them
- * and judge the clock by it.
+ * The outbox's backlog, measured from the table, live events and replays apart. The relay is off in
+ * the test suite, so the shared database holds unsent events from other tests; these tests plant one
+ * far older than any of them and judge the clock by it.
  */
 @SpringBootTest
 class OutboxBacklogMonitorTest {
@@ -37,10 +37,11 @@ class OutboxBacklogMonitorTest {
     private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
     private OutboxEvent planted;
     private OutboxEvent later;
+    private OutboxEvent replayed;
 
     @AfterEach
     void removePlanted() {
-        for (OutboxEvent event : new OutboxEvent[] {planted, later}) {
+        for (OutboxEvent event : new OutboxEvent[] {planted, later, replayed}) {
             if (event != null) {
                 repository.deleteById(event.getId());
             }
@@ -51,8 +52,13 @@ class OutboxBacklogMonitorTest {
         return new OutboxBacklogMonitor(repository, Clock.fixed(now, ZoneOffset.UTC), meters);
     }
 
+    /** The live events' gauge: what the alert watches. */
     private double gauge(String name) {
-        return meters.get(name).gauge().value();
+        return gauge(name, "live");
+    }
+
+    private double gauge(String name, String kind) {
+        return meters.get(name).tag("kind", kind).gauge().value();
     }
 
     private void plant() {
@@ -61,18 +67,39 @@ class OutboxBacklogMonitorTest {
     }
 
     @Test
-    @DisplayName("both gauges exist at zero before anything is measured")
+    @DisplayName("both gauges exist at zero, for live events and for replays, before anything is measured")
     void theGaugesExistBeforeTheFirstMeasurement() {
         new OutboxBacklogMonitor(mock(OutboxEventRepository.class), Clock.systemUTC(), meters);
 
-        assertThat(gauge(OutboxBacklogMonitor.WAITING)).isZero();
+        for (String kind : new String[] {"live", "replay"}) {
+            assertThat(gauge(OutboxBacklogMonitor.WAITING, kind)).isZero();
+            assertThat(gauge(OutboxBacklogMonitor.OLDEST_AGE, kind)).isZero();
+        }
+    }
+
+    @Test
+    @DisplayName("an old replay waiting is measured as a replay, and does not make live events look stuck")
+    void aReplayIsMeasuredApart() {
+        // A rebuild of search re-sends history, and its oldest row is old the moment it is written.
+        // Counted with live events, CoreBankOutboxStuck fired for every rebuild.
+        long liveBefore = repository.backlog().stream().filter(b -> !b.replay()).mapToLong(OutboxBacklog::waiting).sum();
+        replayed = repository.save(OutboxEvent.replay(OutboxAggregateType.TRANSACTION, "t", "k", "{}"));
+        jdbc.update("update outbox_event set created_at = ? where id = ?", Timestamp.from(PLANTED), replayed.getId());
+
+        OutboxBacklogMonitor monitor = monitorAt(PLANTED.plusSeconds(600));
+        monitor.measure();
+
+        assertThat(gauge(OutboxBacklogMonitor.OLDEST_AGE, "replay")).isEqualTo(600);
+        assertThat(gauge(OutboxBacklogMonitor.WAITING, "replay")).isGreaterThanOrEqualTo(1);
+        assertThat(gauge(OutboxBacklogMonitor.WAITING)).isEqualTo(liveBefore);
+        // Every other test's rows carry the real time, which is after this monitor's "now".
         assertThat(gauge(OutboxBacklogMonitor.OLDEST_AGE)).isZero();
     }
 
     @Test
     @DisplayName("the oldest unsent event's age is how long it has waited")
     void theOldestEventsAgeIsMeasured() {
-        long before = repository.countByPublishedAtIsNull();
+        long before = repository.backlog().stream().filter(b -> !b.replay()).mapToLong(OutboxBacklog::waiting).sum();
         plant();
 
         OutboxBacklogMonitor monitor = monitorAt(PLANTED.plusSeconds(600));
@@ -106,7 +133,7 @@ class OutboxBacklogMonitorTest {
     @DisplayName("nothing waiting reads as no wait at all")
     void nothingWaitingIsZero() {
         OutboxEventRepository empty = mock(OutboxEventRepository.class);
-        when(empty.backlog()).thenReturn(new OutboxBacklog(0, null));
+        when(empty.backlog()).thenReturn(java.util.List.of());
         OutboxBacklogMonitor monitor = new OutboxBacklogMonitor(empty, Clock.systemUTC(), meters);
 
         monitor.measure();

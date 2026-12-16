@@ -92,6 +92,41 @@ class AlertRulesTest {
     }
 
     @Test
+    @DisplayName("every label value a rule asks for is one the application exports on that metric")
+    void everyLabelValueAskedForIsExported() {
+        // A rule asking for kind="live" on a metric exported without that label, or with another
+        // value, matches nothing, and like a misspelt name, never fires and never says so. job and
+        // instance are Prometheus's own, added on scraping.
+        Pattern selector = Pattern.compile("(corebank_[a-z_]+)\\{([^}]*)}");
+        Pattern matcher = Pattern.compile("([a-z_]+)\\s*=\\s*\"([^\"]*)\"");
+        List<String> scraped = scrape().lines().filter(line -> !line.startsWith("#")).toList();
+
+        Set<String> asked = new TreeSet<>();
+        for (Map<String, Object> rule : rules) {
+            Matcher metric = selector.matcher((String) rule.get("expr"));
+            while (metric.find()) {
+                Matcher label = matcher.matcher(metric.group(2));
+                while (label.find()) {
+                    // Exact matches only: the pattern does not match != or =~.
+                    if (!Set.of("job", "instance").contains(label.group(1))) {
+                        asked.add(metric.group(1) + "{" + label.group(1) + "=\"" + label.group(2) + "\"");
+                    }
+                }
+            }
+        }
+        assertThat(asked).as("the rules ask for some label values").isNotEmpty();
+
+        assertThat(asked).allSatisfy(wanted -> {
+            String name = wanted.substring(0, wanted.indexOf('{'));
+            String pair = wanted.substring(wanted.indexOf('{') + 1);
+            assertThat(scraped).as(wanted).anySatisfy(line -> {
+                assertThat(line).startsWith(name + "{");
+                assertThat(line.substring(0, line.indexOf('}'))).contains(pair);
+            });
+        });
+    }
+
+    @Test
     @DisplayName("every rule says how bad it is and what it means")
     void everyRuleIsDescribed() {
         assertThat(rules).isNotEmpty().allSatisfy(rule -> {

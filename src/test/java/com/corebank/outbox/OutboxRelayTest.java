@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.corebank.config.CoreBankProperties;
@@ -49,6 +51,28 @@ class OutboxRelayTest {
 
     private static OutboxEvent event(String topic, String key) {
         return OutboxEvent.create(OutboxAggregateType.TRANSACTION, topic, key, "{}");
+    }
+
+    @Test
+    @DisplayName("a replay a newer live event has superseded is marked done and not sent; the rest are sent")
+    void aSupersededReplayIsNotSent() {
+        // Sent, it would overwrite the newer state the live event carried: a replay of a transaction
+        // taken before its reversal, arriving after the live REVERSED event.
+        OutboxEvent stale = OutboxEvent.replay(OutboxAggregateType.TRANSACTION, "corebank.transactions.posted", "TXN-1", "{}");
+        stale.setId(java.util.UUID.randomUUID());
+        OutboxEvent current = OutboxEvent.replay(OutboxAggregateType.TRANSACTION, "corebank.transactions.posted", "TXN-2", "{}");
+        current.setId(java.util.UUID.randomUUID());
+        when(repository.lockNextBatch(any())).thenReturn(List.of(stale, current));
+        when(repository.supersededReplays(any())).thenReturn(java.util.Set.of(stale.getId()));
+        when(kafkaTemplate.send(eq("corebank.transactions.posted"), eq("TXN-2"), eq("{}")))
+                .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+
+        relay.relay();
+
+        verify(kafkaTemplate, never()).send(eq("corebank.transactions.posted"), eq("TXN-1"), any());
+        assertThat(stale.getPublishedAt()).isNotNull();
+        assertThat(stale.getLastError()).contains("superseded");
+        assertThat(current.getPublishedAt()).isNotNull();
     }
 
     @Test
