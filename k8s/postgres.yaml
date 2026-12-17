@@ -16,6 +16,12 @@ metadata:
   namespace: corebank
 spec:
   replicas: 1
+  # A rolling update starts the new pod before stopping the old one. On one node ReadWriteOnce does
+  # not keep them apart, so two postmasters would share one data directory (postmaster.pid does not
+  # stop it: each is PID 1 in its own container); on several, the new pod waits forever for the
+  # volume. Stop, then start.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: postgres }
   template:
