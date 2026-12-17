@@ -262,7 +262,11 @@ class HoldServiceTest {
         HoldResponse hold = place("400.00");
         HoldService later = serviceDaysFromNow(8);
 
-        inTransaction(() -> later.findExpired(HoldService.FIRST).forEach(later::expire));
+        // The runner, not one page of findExpired: the database is shared by the whole suite, whose
+        // other tests leave active holds that are just as expired eight days on. Pages are 50 ids
+        // in UUID order, so this hold's random id fell outside the first page whenever more than
+        // 50 others were ahead of it, and stayed ACTIVE.
+        inTransaction(() -> new HoldExpiryRunner(later, meterRegistry).sweep());
 
         assertThat(holdService.get(hold.reference()).status()).isEqualTo(HoldStatus.EXPIRED);
         assertThat(available()).isEqualByComparingTo("1000.00");
