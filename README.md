@@ -1405,6 +1405,16 @@ volume, a fresh environment, or an index dropped by hand would leave search sile
 permanently empty for every record that predates the loss, since nothing else in the application
 ever re-sends an event for something that already exists.
 
+**A restart is not a loss.** OpenSearch keeps its index on the `opensearch-data` volume in compose
+and on an `opensearch-data` claim in the cluster. Until there was one, every recreate or pod
+restart came back empty and set off a full rebuild: on 2026-12-10, 67,487 transactions re-sent and
+about 45 minutes of search missing history. In the cluster the Deployment stops the old pod before
+starting the new one (`Recreate`), since OpenSearch locks its data directory, and `fsGroup: 1000`
+lets the image's user write to a fresh disk. `OpenSearchStorageTest` keeps both in place. To start
+search from scratch on purpose, remove that one volume (`docker compose rm -sf opensearch`, then
+`docker volume rm corebank_opensearch-data`), or delete the claim, and the rebuild above takes it
+from there. Not `docker compose down -v`: that removes `postgres-data`, the ledger itself, as well.
+
 ### Spending insights
 
 A separate Python service ([insights/](insights/)) — the only part of the system not written in
