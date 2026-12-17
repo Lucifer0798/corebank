@@ -33,6 +33,12 @@ metadata:
   namespace: corebank
 spec:
   replicas: 1
+  # A pod that finds no model on the claim trains one and writes it there, with its MLflow run. A
+  # rolling update during that first start would have two pods training into one directory, one
+  # loading a model the other is still writing; on several nodes the new pod would instead wait
+  # forever for the volume. Stop, then start.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: insights }
   template:
