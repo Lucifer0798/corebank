@@ -1,6 +1,20 @@
 # Same local-dev posture as compose.yaml's opensearch service: security plugin disabled entirely,
 # single node. Not something to carry into any environment beyond a laptop or a throwaway kind
 # cluster.
+#
+# The index lives on a claim. Without one every pod restart came back empty and search rebuilt
+# itself from the ledger, re-sending all of it through the outbox and Kafka.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: opensearch-data
+  namespace: corebank
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 2Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -8,12 +22,19 @@ metadata:
   namespace: corebank
 spec:
   replicas: 1
+  # OpenSearch locks its data directory, so a rolling update's new pod could never take it while
+  # the old one runs: it would never turn ready and the rollout would hang. Stop, then start.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app: opensearch }
   template:
     metadata:
       labels: { app: opensearch }
     spec:
+      # The image runs as uid/gid 1000; a fresh disk from most provisioners belongs to root.
+      securityContext:
+        fsGroup: 1000
       containers:
         - name: opensearch
           image: opensearchproject/opensearch:2.19.1
@@ -26,6 +47,9 @@ spec:
               value: "true"
             - name: OPENSEARCH_JAVA_OPTS
               value: "-Xms512m -Xmx512m"
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/opensearch/data
           readinessProbe:
             httpGet:
               path: /_cluster/health
@@ -33,6 +57,9 @@ spec:
             initialDelaySeconds: 20
             periodSeconds: 5
             failureThreshold: 20
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: opensearch-data }
 ---
 apiVersion: v1
 kind: Service

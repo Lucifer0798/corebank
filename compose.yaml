@@ -158,6 +158,11 @@ services:
       OPENSEARCH_JAVA_OPTS: "-Xms512m -Xmx512m"
     ports:
       - "9200:9200"
+    volumes:
+      # Without it every recreate came back empty and search rebuilt itself from the ledger: on
+      # 2026-12-10, 67,487 transactions re-sent through the outbox and about 45 minutes of search
+      # missing history.
+      - opensearch-data:/usr/share/opensearch/data
     healthcheck:
       test: ["CMD-SHELL", "curl -s http://localhost:9200/_cluster/health | grep -q '\"status\":\"green\"\\|\"status\":\"yellow\"'"]
       interval: 5s
@@ -234,6 +239,9 @@ services:
 
 volumes:
   postgres-data:
+  # OpenSearch's index. Removing this one volume is safe: search rebuilds itself from the ledger,
+  # which takes a while for a big one. Not `docker compose down -v`, which removes postgres-data too.
+  opensearch-data:
   # The trained categoriser and its MLflow run history, kept outside the image so they survive a
   # rebuild and can be inspected with `mlflow ui`.
   insights-model:
