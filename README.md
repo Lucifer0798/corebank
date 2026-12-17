@@ -1261,6 +1261,20 @@ ledger/customer tables and writing it through the exact same outbox path a live 
 the same window, since every downstream consumer already upserts by the event's key rather than
 appending.
 
+**A replay waits for live events.** A replay, or search rebuilding a lost index, used to join the
+same queue as live postings, and the relay sends oldest first. A rebuild after OpenSearch lost its
+data on 2026-12-10 re-sent 67,487 transactions, and every posting made after it began waited about
+45 minutes behind them before search, insights or notifications heard of it. Replayed rows are now
+marked (`outbox_event.replay`, V27) and the relay takes them only when no live event is waiting, so
+a replay drains as fast as before but never in front of today's postings.
+
+That order needs one guard. Every event carries the whole state of its key, so a replay sent after
+a newer live event for the same key would put older state back: a replay of a transaction taken
+before its reversal, arriving after the live `REVERSED` event. The relay therefore drops a replay
+when its topic and key already have a newer live event, sent or not, and marks it done with
+`last_error` saying so. This also closes a race the old order had, where a long replay committed
+after a live change it had read too early.
+
 ### Notifications
 
 A customer is told when money moves on one of their accounts: "500.00 INR credited to account
@@ -1557,7 +1571,7 @@ Locally the mail lands in Mailpit, <http://localhost:8025>, and goes no further.
 |---|---|---|---|
 | `CoreBankDown` | critical | Prometheus has not reached the app for a minute | Check the app is running and reachable |
 | `CoreBankLedgerDoesNotAddUp` | critical | The last [ledger check](#the-ledger-check) found anything | Admin → Ledger check lists the accounts. Decide which figure is right; the check repairs nothing |
-| `CoreBankOutboxStuck` | warning | The oldest event not yet sent to Kafka has waited over five minutes | Check Kafka. The log says why with `Could not relay outbox event`. Nothing is lost; events go once Kafka is back |
+| `CoreBankOutboxStuck` | warning | The oldest live event not yet sent to Kafka has waited over five minutes. A replay draining does not count | Check Kafka. The log says why with `Could not relay outbox event`. Nothing is lost; events go once Kafka is back |
 | `CoreBankSearchFallingBehind` | warning | Indexing into OpenSearch has kept failing for five minutes | Check OpenSearch. The log says why with `Could not index`. Nothing is lost; [search catches up](#search) once OpenSearch answers |
 | `CoreBankBackgroundTaskFailing` | warning | A background task failed in the last two hours, labelled by `task` | Find the task's line in the log, below |
 | `CoreBankInsightsNotConsuming` | warning | [Spending insights](#spending-insights) has been unreachable, or its consumer stopped, for two minutes | Kubernetes restarts it on its own, since `/health` answers 503. The log says why with `The insights consumer has stopped` |
@@ -1580,10 +1594,12 @@ The metrics behind them:
 
 - `corebank.background.failures`, by `task`. Each runner already caught a failure so one bad row
   could not stop its batch, but that left the failure as a log line and nothing else.
-- `corebank.outbox.oldest.waiting.age` (seconds) and `corebank.outbox.waiting` (events), measured
-  every 30 seconds (`corebank.outbox.backlog-check-interval`) rather than on every scrape. Age is
-  what the alert watches: a busy outbox holds many events, but a healthy one never holds an old
-  one.
+- `corebank.outbox.oldest.waiting.age` (seconds) and `corebank.outbox.waiting` (events), by `kind`
+  (`live` or `replay`), measured every 30 seconds (`corebank.outbox.backlog-check-interval`) rather
+  than on every scrape. The live age is what the alert watches: a busy outbox holds many events,
+  but a healthy one never holds an old one. A replay's rows describe the past and are old from the
+  moment they are written, so counted together, the alert fired for every rebuild of search; the
+  `replay` series shows a rebuild's progress instead.
 - `corebank.ledger.discrepancies`, by `check`, from [the ledger check](#the-ledger-check).
 - `corebank.search.index.retries`, by `kind` (`transaction` or `customer`): index attempts that
   failed and will be tried again.

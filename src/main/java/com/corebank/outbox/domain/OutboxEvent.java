@@ -62,9 +62,30 @@ public class OutboxEvent {
     @Column(name = "last_error", length = 500)
     private String lastError;
 
+    /**
+     * Re-sent history rather than something happening now: a replay, or search rebuilding a lost
+     * index. The relay sends these only when no live event is waiting, so a replay of the whole
+     * ledger does not hold up today's postings behind it.
+     */
+    @Column(name = "replay", nullable = false, updatable = false)
+    private boolean replay;
+
+    /** An event about something happening now. */
     public static OutboxEvent create(OutboxAggregateType aggregateType, String topic, String eventKey,
                                       String payload) {
+        return create(aggregateType, topic, eventKey, payload, false);
+    }
+
+    /** The same event re-derived from what is stored, for a replay or a search rebuild. */
+    public static OutboxEvent replay(OutboxAggregateType aggregateType, String topic, String eventKey,
+                                      String payload) {
+        return create(aggregateType, topic, eventKey, payload, true);
+    }
+
+    private static OutboxEvent create(OutboxAggregateType aggregateType, String topic, String eventKey,
+                                       String payload, boolean replay) {
         OutboxEvent event = new OutboxEvent();
+        event.replay = replay;
         event.aggregateType = aggregateType;
         event.topic = topic;
         event.eventKey = eventKey;
@@ -76,6 +97,12 @@ public class OutboxEvent {
     public void markPublished() {
         this.publishedAt = Instant.now();
         this.lastError = null;
+    }
+
+    /** Done without being sent: a newer live event for the same key has said more than this would. */
+    public void markSuperseded() {
+        this.publishedAt = Instant.now();
+        this.lastError = "Not sent: superseded by a newer live event for the same key";
     }
 
     public void markFailed(String error) {

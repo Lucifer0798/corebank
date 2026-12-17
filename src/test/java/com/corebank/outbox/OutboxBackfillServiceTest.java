@@ -109,9 +109,9 @@ class OutboxBackfillServiceTest {
         int count = service().replayTransactions(since, until);
 
         assertThat(count).isEqualTo(2);
-        verify(outbox).write(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
                 eq("TXN-1"), any(TransactionPostedEvent.class));
-        verify(outbox).write(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
                 eq("TXN-2"), any(TransactionPostedEvent.class));
     }
 
@@ -125,8 +125,24 @@ class OutboxBackfillServiceTest {
 
         service().replayTransactions(since, until);
 
-        verify(outbox).write(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
                 eq("TXN-1"), argThat((TransactionPostedEvent event) -> event.wasReplayed()));
+    }
+
+    @Test
+    @DisplayName("writes them as replays, which the relay sends only when nothing live is waiting")
+    void writesReplaysNotLiveEvents() {
+        // Written as live, a rebuild of the whole ledger went out ahead of every posting made after
+        // it began: about 45 minutes of new postings held up on 2026-12-10.
+        when(transactionRepository.findByPostedAtBetween(eq(since), eq(until), any(Pageable.class)))
+                .thenReturn(onePage(List.of(transaction("TXN-1"))));
+        when(customerRepository.findByUpdatedAtBetween(eq(since), eq(until), any(Pageable.class)))
+                .thenReturn(onePage(List.of(customer())));
+
+        service().replayTransactions(since, until);
+        service().replayCustomers(since, until);
+
+        verify(outbox, never()).write(any(), any(), any(), any());
     }
 
     @Test
@@ -144,9 +160,9 @@ class OutboxBackfillServiceTest {
         int count = service().replayTransactions(since, until);
 
         assertThat(count).isEqualTo(2);
-        verify(outbox).write(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
                 eq("TXN-1"), any(TransactionPostedEvent.class));
-        verify(outbox).write(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.TRANSACTION), eq(TransactionEventPublisher.TOPIC),
                 eq("TXN-2"), any(TransactionPostedEvent.class));
     }
 
@@ -160,7 +176,7 @@ class OutboxBackfillServiceTest {
         int count = service().replayCustomers(since, until);
 
         assertThat(count).isEqualTo(1);
-        verify(outbox).write(eq(OutboxAggregateType.CUSTOMER), eq(CustomerEventPublisher.TOPIC),
+        verify(outbox).writeReplay(eq(OutboxAggregateType.CUSTOMER), eq(CustomerEventPublisher.TOPIC),
                 eq(customer.getId().toString()), any(CustomerChangedEvent.class));
     }
 

@@ -11,12 +11,17 @@ import com.corebank.customer.domain.KycStatus;
 import com.corebank.customer.dto.CreateCustomerRequest;
 import com.corebank.customer.dto.CustomerResponse;
 import com.corebank.customer.service.CustomerService;
+import com.corebank.outbox.domain.OutboxAggregateType;
+import com.corebank.outbox.domain.OutboxEvent;
 import com.corebank.outbox.repository.OutboxEventRepository;
 import com.corebank.transaction.dto.AmountRequest;
 import com.corebank.transaction.dto.TransactionResponse;
 import com.corebank.transaction.messaging.TransactionEventPublisher;
 import com.corebank.transaction.service.TransactionService;
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
@@ -27,6 +32,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -100,6 +106,57 @@ class OutboxRelayIT {
 
     @Autowired
     private OutboxEventRepository outboxRepository;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @Test
+    @DisplayName("a posting made while a replay drains reaches Kafka at once, and the replay of it never goes")
+    void aPostingDoesNotWaitBehindAReplay() {
+        CustomerResponse customer = customerService.create(new CreateCustomerRequest(
+                "Outbox", "LiveFirst", "outbox-live-" + UUID.randomUUID() + "@example.com", null,
+                LocalDate.of(1990, 1, 1)));
+        customerService.updateKyc(customer.id(), KycStatus.VERIFIED, "Test fixture", com.corebank.config.TestDeciders.STAFF);
+        AccountResponse account = accountService.open(
+                new OpenAccountRequest(customer.id(), AccountType.SAVINGS, "INR", BigDecimal.ZERO));
+        await().atMost(Duration.ofSeconds(10)).until(() -> outboxRepository.countByPublishedAtIsNull() == 0);
+
+        // A rebuild of search, in miniature: 2,000 replayed events, on a topic of their own so no
+        // consumer here reads them. 40 seconds' work for the relay at 50 a tick, one tick a second.
+        List<OutboxEvent> backlog = new ArrayList<>();
+        for (int i = 0; i < 2_000; i++) {
+            backlog.add(OutboxEvent.replay(OutboxAggregateType.TRANSACTION, "corebank.test.replay-backlog",
+                    "BACKFILL-" + i, "{}"));
+        }
+        outboxRepository.saveAll(backlog);
+        try {
+            TransactionResponse deposit = transactionService.deposit(account.id(),
+                    new AmountRequest(new BigDecimal("12.00"), "INR", "posted during a replay"),
+                    "outbox-live-first-" + UUID.randomUUID());
+            // And a replay of the same transaction, taken before it: sent after the live event, it
+            // would put older state back.
+            OutboxEvent stale = outboxRepository.save(OutboxEvent.replay(OutboxAggregateType.TRANSACTION,
+                    TransactionEventPublisher.TOPIC, deposit.reference(), "{}"));
+            jdbc.update("update outbox_event set created_at = ? where id = ?",
+                    Timestamp.from(Instant.now().minusSeconds(60)), stale.getId());
+
+            // Oldest first, it would wait for all 2,000.
+            await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
+                    "select count(*) from outbox_event where event_key = ? and replay = false and published_at is not null",
+                    Long.class, deposit.reference()) == 1);
+            assertThat(jdbc.queryForObject(
+                    "select count(*) from outbox_event where topic = 'corebank.test.replay-backlog' and published_at is null",
+                    Long.class)).as("most of the replay still waiting").isGreaterThan(1_500);
+
+            await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
+                    "select published_at is not null from outbox_event where id = ?", Boolean.class, stale.getId()));
+            assertThat(jdbc.queryForObject("select last_error from outbox_event where id = ?", String.class, stale.getId()))
+                    .contains("superseded");
+        } finally {
+            // Not left for the next test to wait on.
+            jdbc.update("delete from outbox_event where topic = 'corebank.test.replay-backlog'");
+        }
+    }
 
     @Test
     @DisplayName("an event written while Kafka is down survives durably and is delivered once Kafka recovers")
