@@ -157,6 +157,9 @@ corebank:
     # single relay tick can hold its row locks during a broker outage. Deliberately short --
     # see CoreBankProperties.Outbox.
     send-timeout: 3s
+    # How long one tick keeps claiming batch after batch while they come back full. Bounds a
+    # tick, so it cannot run on indefinitely; the next starts relay-interval after it ends.
+    drain-limit: 10s
     # How often the relay ticks; read directly by OutboxRelay's @Scheduled annotation rather than
     # through CoreBankProperties, since Spring only accepts fixedDelayString as a placeholder
     # expression, not a bound record field.

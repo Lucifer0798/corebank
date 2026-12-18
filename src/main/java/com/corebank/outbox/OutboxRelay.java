@@ -3,6 +3,9 @@ package com.corebank.outbox;
 import com.corebank.config.CoreBankProperties;
 import com.corebank.outbox.domain.OutboxEvent;
 import com.corebank.outbox.repository.OutboxEventRepository;
+import jakarta.persistence.EntityManager;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -11,6 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
+import org.hibernate.Session;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -19,7 +23,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.support.SendResult;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 /**
  * Delivers durably-written outbox rows to Kafka. The only thing in this application that still
@@ -31,6 +35,14 @@ import org.springframework.transaction.annotation.Transactional;
  * <p>Each row's payload is already the exact JSON {@code OutboxEventWriter} serialized, so this
  * sends it as a raw string rather than re-encoding a typed object -- byte-identical to what the
  * old direct-send path produced, and it means a consumer never needs to know an outbox exists.
+ *
+ * <p>A tick claims batch after batch while they come back full, each in its own transaction, so a
+ * backlog drains as fast as Kafka takes it and no row stays locked longer than one batch. One batch
+ * a tick capped the relay at {@code batch-size} per {@code relay-interval}, 25 events a second,
+ * whatever was waiting: below what the money-movement load test posts, and 45 minutes for the
+ * 67,487 events a search rebuild re-sent on 2026-12-10. A tick stops at a short batch (nothing
+ * left), at a failed send (the broker is struggling, and the next claim would be the same rows),
+ * or after {@code drain-limit}, so it never runs on indefinitely.
  *
  * <p>A send failure is logged and left {@code publishedAt IS NULL} for the next tick to retry;
  * it does not fail the whole batch, and it does not stop the scheduler from running again. One
@@ -57,18 +69,42 @@ public class OutboxRelay {
     private final OutboxEventRepository repository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final CoreBankProperties.Outbox properties;
+    private final TransactionOperations transactions;
+    private final EntityManager entityManager;
+    private final Clock clock;
 
     public OutboxRelay(OutboxEventRepository repository, KafkaTemplate<String, String> kafkaTemplate,
-                        CoreBankProperties properties) {
+                        CoreBankProperties properties, TransactionOperations transactions,
+                        EntityManager entityManager, Clock clock) {
         this.repository = repository;
         this.kafkaTemplate = kafkaTemplate;
         this.properties = properties.outbox();
+        this.transactions = transactions;
+        this.entityManager = entityManager;
+        this.clock = clock;
     }
 
     @Scheduled(fixedDelayString = "${corebank.outbox.relay-interval:2s}")
-    @Transactional
     public void relay() {
+        Instant stopBy = clock.instant().plus(properties.drainLimit());
+        Batch batch;
+        do {
+            batch = transactions.execute(status -> relayBatch());
+        } while (batch.claimed() == properties.batchSize() && batch.failed() == 0
+                && clock.instant().isBefore(stopBy));
+    }
+
+    /** How many rows one batch claimed, and how many of their sends failed. */
+    private record Batch(int claimed, long failed) {}
+
+    private Batch relayBatch() {
+        // The batch's rows are marked sent or failed one by one, and unbatched that is one UPDATE
+        // and one database round trip each at commit. Sent together, OutboxRelayIT drained 925 to
+        // 1,241 events a second against 515 to 657 without. This session only; nothing else in the
+        // application changes how it writes.
+        entityManager.unwrap(Session.class).setJdbcBatchSize(properties.batchSize());
         List<OutboxEvent> batch = repository.lockNextBatch(PageRequest.of(0, properties.batchSize()));
+        int claimed = batch.size();
         List<UUID> replays = batch.stream().filter(OutboxEvent::isReplay).map(OutboxEvent::getId).toList();
         Set<UUID> superseded = replays.isEmpty() ? Set.of() : repository.supersededReplays(replays);
         Predicate<OutboxEvent> isSuperseded = event -> event.isReplay() && superseded.contains(event.getId());
@@ -84,6 +120,7 @@ public class OutboxRelay {
         // so a broker running at high latency costs roughly one round trip for the whole batch
         // instead of one full round trip per row, back to back.
         batch.stream().map(this::send).toList().forEach(this::await);
+        return new Batch(claimed, batch.stream().filter(event -> event.getPublishedAt() == null).count());
     }
 
     private PendingSend send(OutboxEvent event) {

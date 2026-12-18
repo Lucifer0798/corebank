@@ -30,7 +30,7 @@ public final class TestProperties {
                 new CoreBankProperties.Web(List.of("http://localhost:5173")),
                 new CoreBankProperties.Search("http://localhost:9200",
                         Duration.ofSeconds(2), Duration.ofSeconds(5), 50),
-                new CoreBankProperties.Outbox(50, Duration.ofSeconds(3)),
+                new CoreBankProperties.Outbox(50, Duration.ofSeconds(3), Duration.ofSeconds(10)),
                 new CoreBankProperties.ScheduledTransfers(50, 3),
                 // High enough that a test not about limits never trips one by accident.
                 new CoreBankProperties.Limits(new BigDecimal("1000000.00"), new BigDecimal("1000000.00")),

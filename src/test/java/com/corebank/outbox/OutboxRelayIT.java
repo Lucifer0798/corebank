@@ -19,10 +19,11 @@ import com.corebank.transaction.dto.TransactionResponse;
 import com.corebank.transaction.messaging.TransactionEventPublisher;
 import com.corebank.transaction.service.TransactionService;
 import java.math.BigDecimal;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
-import java.time.Instant;
-import java.util.ArrayList;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +33,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -110,6 +113,57 @@ class OutboxRelayIT {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private TransactionTemplate transactions;
+
+    /** Writes {@code count} waiting events in one transaction, so the relay sees all or none. */
+    private void plant(int count, String topic, boolean replay) {
+        Timestamp now = Timestamp.from(Instant.now());
+        transactions.executeWithoutResult(status -> jdbc.batchUpdate(
+                "insert into outbox_event (id, aggregate_type, topic, event_key, payload, created_at, attempts, replay) "
+                        + "values (?, 'TRANSACTION', ?, ?, '{}', ?, 0, ?)",
+                new BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(PreparedStatement statement, int i) throws SQLException {
+                        statement.setObject(1, UUID.randomUUID());
+                        statement.setString(2, topic);
+                        statement.setString(3, "BACKLOG-" + i);
+                        statement.setTimestamp(4, now);
+                        statement.setBoolean(5, replay);
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return count;
+                    }
+                }));
+    }
+
+    private long waiting(String topic) {
+        return jdbc.queryForObject("select count(*) from outbox_event where topic = ? and published_at is null",
+                Long.class, topic);
+    }
+
+    @Test
+    @DisplayName("drains a backlog of 5,000 events in seconds, not one batch a tick")
+    void drainsABacklogQuickly() {
+        // One batch of 50 a tick capped the relay at 25 events a second at the 2s default (50 at
+        // this test's 1s): 100 seconds for this backlog, and below what the money-movement load
+        // test posts. Each batch is still its own transaction, so no row stays locked longer.
+        String topic = "corebank.test.drain-backlog";
+        plant(5_000, topic, false);
+        long started = System.nanoTime();
+        try {
+            await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(100)).until(() -> waiting(topic) == 0);
+        } finally {
+            double seconds = (System.nanoTime() - started) / 1e9;
+            long sent = 5_000 - waiting(topic);
+            System.out.printf("OutboxRelayIT: sent %,d of 5,000 events in %.1f s, %.0f a second%n",
+                    sent, seconds, sent / seconds);
+            jdbc.update("delete from outbox_event where topic = ?", topic);
+        }
+    }
+
     @Test
     @DisplayName("a posting made while a replay drains reaches Kafka at once, and the replay of it never goes")
     void aPostingDoesNotWaitBehindAReplay() {
@@ -121,14 +175,10 @@ class OutboxRelayIT {
                 new OpenAccountRequest(customer.id(), AccountType.SAVINGS, "INR", BigDecimal.ZERO));
         await().atMost(Duration.ofSeconds(10)).until(() -> outboxRepository.countByPublishedAtIsNull() == 0);
 
-        // A rebuild of search, in miniature: 2,000 replayed events, on a topic of their own so no
-        // consumer here reads them. 40 seconds' work for the relay at 50 a tick, one tick a second.
-        List<OutboxEvent> backlog = new ArrayList<>();
-        for (int i = 0; i < 2_000; i++) {
-            backlog.add(OutboxEvent.replay(OutboxAggregateType.TRANSACTION, "corebank.test.replay-backlog",
-                    "BACKFILL-" + i, "{}"));
-        }
-        outboxRepository.saveAll(backlog);
+        // A rebuild of search, in miniature: 20,000 replayed events, on a topic of their own so no
+        // consumer here reads them, all visible to the relay at once.
+        String backlog = "corebank.test.replay-backlog";
+        plant(20_000, backlog, true);
         try {
             TransactionResponse deposit = transactionService.deposit(account.id(),
                     new AmountRequest(new BigDecimal("12.00"), "INR", "posted during a replay"),
@@ -140,13 +190,16 @@ class OutboxRelayIT {
             jdbc.update("update outbox_event set created_at = ? where id = ?",
                     Timestamp.from(Instant.now().minusSeconds(60)), stale.getId());
 
-            // Oldest first, it would wait for all 2,000.
+            // Oldest first, it would wait for all 20,000.
             await().atMost(Duration.ofSeconds(5)).until(() -> jdbc.queryForObject(
                     "select count(*) from outbox_event where event_key = ? and replay = false and published_at is not null",
                     Long.class, deposit.reference()) == 1);
+            Timestamp depositSent = jdbc.queryForObject(
+                    "select published_at from outbox_event where event_key = ? and replay = false",
+                    Timestamp.class, deposit.reference());
             assertThat(jdbc.queryForObject(
-                    "select count(*) from outbox_event where topic = 'corebank.test.replay-backlog' and published_at is null",
-                    Long.class)).as("most of the replay still waiting").isGreaterThan(1_500);
+                    "select count(*) from outbox_event where topic = ? and (published_at is null or published_at > ?)",
+                    Long.class, backlog, depositSent)).as("replays sent after the deposit, or still waiting").isGreaterThan(10_000);
 
             await().atMost(Duration.ofSeconds(60)).until(() -> jdbc.queryForObject(
                     "select published_at is not null from outbox_event where id = ?", Boolean.class, stale.getId()));
@@ -154,7 +207,7 @@ class OutboxRelayIT {
                     .contains("superseded");
         } finally {
             // Not left for the next test to wait on.
-            jdbc.update("delete from outbox_event where topic = 'corebank.test.replay-backlog'");
+            jdbc.update("delete from outbox_event where topic = ?", backlog);
         }
     }
 
