@@ -57,6 +57,7 @@ corebank:
   outbox:
     batch-size: 50
     send-timeout: 3s
+    drain-limit: 10s
     relay-interval: 2s
     # Off by default in this suite: it deliberately never runs a real Kafka broker, so every
     # unpublished row a test creates would otherwise retry every tick against an unreachable

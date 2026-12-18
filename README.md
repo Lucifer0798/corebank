@@ -1240,6 +1240,18 @@ describes: both commit together, or an exception rolls both back together. `Outb
 actually talks to Kafka: it claims a batch of unpublished rows with `SELECT ... FOR UPDATE SKIP
 LOCKED`, sends each one, and leaves a failed send's row unpublished for the next tick to retry.
 
+**A tick drains the queue, not one batch of it.** The relay used to claim one batch of 50 a tick
+and then wait out the 2 seconds: a ceiling of 25 events a second, whatever was waiting. The
+money-movement load test posts more than that at its default 20 users, so the outbox fell further
+behind for as long as it ran, and a search rebuild of 67,487 events took 45 minutes. Now a tick
+claims batch after batch while they come back full, each in its own transaction so no row is locked
+longer than before, and writes each batch's results in one round trip rather than 50. It stops at a
+short batch, at any failed send (in an outage the next claim would be the same rows), or after
+`corebank.outbox.drain-limit` (10s). `OutboxRelayIT` measures it on real Postgres and Kafka with
+5,000 waiting events: 43 a second before (one batch a tick at the test's 1s tick), 515 to 657 a
+second from draining alone, and 925 to 1,241 with each batch's updates sent together, so 4 to 5
+seconds for the lot.
+
 What this replaced was fire-and-forget straight to Kafka from an `AFTER_COMMIT` listener:
 correct as far as never publishing a rolled-back posting, but if the broker happened to be
 unreachable at the exact moment of that single send attempt, the event was gone permanently —

@@ -5,8 +5,8 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
 import org.springframework.scheduling.annotation.EnableScheduling;
 
-// @EnableScheduling is for OutboxRelay's @Scheduled poller -- the only scheduled task in this
-// application.
+// @EnableScheduling runs the @Scheduled jobs: the outbox relay and backlog monitor, interest, hold
+// expiry, scheduled transfers, the ledger check and retention.
 @SpringBootApplication
 @ConfigurationPropertiesScan
 @EnableScheduling

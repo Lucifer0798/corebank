@@ -57,8 +57,11 @@ public record CoreBankProperties(
      * (see {@code OutboxEventRepository.lockNextBatch}) holds those locks for the duration, so
      * an unbounded wait here would hold a batch of rows locked indefinitely during a broker
      * outage instead of just leaving them durably unpublished.
+     *
+     * <p>{@code drainLimit} is how long one tick keeps claiming batch after batch while they come
+     * back full. It bounds a tick, not a batch: each batch is still its own transaction.
      */
-    public record Outbox(@Positive int batchSize, @NotNull Duration sendTimeout) {
+    public record Outbox(@Positive int batchSize, @NotNull Duration sendTimeout, @NotNull Duration drainLimit) {
     }
 
     /**
