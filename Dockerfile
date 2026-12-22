@@ -12,10 +12,16 @@ WORKDIR /workspace
 
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
-RUN chmod +x mvnw && ./mvnw -B -q dependency:go-offline
+# go-offline leaves out what plugins fetch for themselves, protoc among them, so generating the
+# gRPC code from the .proto alone brings those into this layer too.
+COPY src/main/proto/ src/main/proto/
+RUN chmod +x mvnw && ./mvnw -B -q dependency:go-offline && ./mvnw -B -q generate-sources
 
+# Offline (-o), so that a code change downloads nothing: this step used to fetch protoc on every
+# build, and failed when Maven Central answered 429 Too Many Requests. If it now stops with
+# "Cannot access central in offline mode", the layer above is missing something.
 COPY src/ src/
-RUN ./mvnw -B -q clean package -DskipTests
+RUN ./mvnw -B -q -o clean package -DskipTests
 
 # Runtime stage: a JRE only, and an unprivileged user.
 FROM eclipse-temurin:21-jre-alpine AS runtime
