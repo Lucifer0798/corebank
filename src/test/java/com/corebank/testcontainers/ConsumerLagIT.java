@@ -47,9 +47,10 @@ import org.yaml.snakeyaml.Yaml;
  *
  * <p>promtool proves each rule fires on the series it is given, but takes the series' names and
  * labels on trust. This runs compose's kafka-exporter against compose's Kafka, leaves a backlog for
- * one of the application's consumer groups, and checks the scrape: every {@code kafka_} metric the
- * rules name is there, with every label they select or group by, and the backlog is the number
- * Kafka itself would give. The group has no running consumer, which is the case that matters: a
+ * one of the application's consumer groups, and checks twenty scrapes running: every {@code kafka_}
+ * metric the rules name is in each, with every label they select or group by, and the backlog is
+ * the number Kafka itself would give. Each, not one: the exporter's own per-topic total was missing
+ * from about a third of scrapes, which is why the rules add up partitions instead. The group has no running consumer, which is the case that matters: a
  * dead consumer reports nothing about itself.
  */
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
@@ -101,27 +102,42 @@ class ConsumerLagIT {
     }
 
     @Test
-    @DisplayName("the exporter reports a stopped group's backlog, under the names and labels the rules use")
+    @DisplayName("the exporter reports a stopped group's backlog in every scrape, under the names and labels the rules use")
     void theRulesReadWhatTheExporterPublishes() throws Exception {
-        String lag = "kafka_consumergroup_lag_sum{consumergroup=\"" + GROUP + "\",topic=\"" + TOPIC + "\"}";
-        String offset = "kafka_consumergroup_current_offset_sum{consumergroup=\"" + GROUP + "\",topic=\"" + TOPIC + "\"}";
+        String group = "consumergroup=\"" + GROUP + "\"";
         await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(2))
-                .until(() -> value(scrape(), lag) != null);
-        List<String> scraped = scrape();
-
-        // The numbers kafka-consumer-groups.sh would show: 60 behind, 40 committed.
-        assertThat(value(scraped, lag)).isEqualTo(60);
-        assertThat(value(scraped, offset)).isEqualTo(40);
-
-        // Every exporter metric the rules name exists, carrying every label they use.
+                .until(() -> total(scrape(), "kafka_consumergroup_lag", group) == 60);
         Map<String, Set<String>> asked = askedOf(read("observability/alerts.yml"));
         assertThat(asked).as("the rules read the exporter's metrics").isNotEmpty();
-        asked.forEach((metric, labels) -> assertThat(scraped).as(metric + " with " + labels)
-                .anySatisfy(line -> {
-                    assertThat(line).startsWith(metric + "{");
-                    // The whole name: consumergroup=" contains group=".
-                    assertThat(labels).allSatisfy(label -> assertThat(line).containsPattern("[{,]" + label + "=\""));
-                }));
+
+        // Every scrape, not one: v1.9.0 leaves its own per-topic kafka_consumergroup_lag_sum out
+        // of about one in three, and a series that comes and goes restarts every rule's "for".
+        for (int scrape = 1; scrape <= 20; scrape++) {
+            List<String> scraped = scrape();
+            String which = "scrape " + scrape + " of 20";
+
+            // The numbers kafka-consumer-groups.sh would show: 60 behind, 40 committed.
+            assertThat(total(scraped, "kafka_consumergroup_lag", group)).as(which).isEqualTo(60);
+            assertThat(total(scraped, "kafka_consumergroup_current_offset", group)).as(which).isEqualTo(40);
+
+            // Every exporter metric the rules name is there, carrying every label they use.
+            asked.forEach((metric, labels) -> assertThat(scraped).as(which + ": " + metric + " with " + labels)
+                    .anySatisfy(line -> {
+                        assertThat(line).startsWith(metric + "{");
+                        // The whole name: consumergroup=" contains group=".
+                        assertThat(labels).allSatisfy(label -> assertThat(line).containsPattern("[{,]" + label + "=\""));
+                    }));
+            Thread.sleep(500);
+        }
+    }
+
+    /** The sum, over partitions, of {@code metric} for this group and topic; 0 when absent. */
+    private static long total(List<String> scraped, String metric, String group) {
+        return scraped.stream()
+                .filter(line -> line.startsWith(metric + "{") && line.contains(group)
+                        && line.contains("topic=\"" + TOPIC + "\""))
+                .mapToLong(line -> (long) Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1)))
+                .sum();
     }
 
     /**
@@ -168,12 +184,6 @@ class ConsumerLagIT {
                 HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         assertThat(response.statusCode()).isEqualTo(200);
         return new ArrayList<>(response.body().lines().filter(line -> !line.startsWith("#")).toList());
-    }
-
-    private static Integer value(List<String> scraped, String series) {
-        return scraped.stream().filter(line -> line.startsWith(series + " "))
-                .map(line -> (int) Double.parseDouble(line.substring(series.length() + 1).trim()))
-                .findFirst().orElse(null);
     }
 
     @SuppressWarnings("unchecked")

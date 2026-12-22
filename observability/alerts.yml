@@ -54,11 +54,15 @@ groups:
       # nothing about itself, but the broker still has its last offset. The application's groups
       # only; anyone's ad-hoc kafka-console-consumer leaves offsets too. Since the outbox drains
       # in seconds, a backlog waits here rather than in the outbox, where CoreBankOutboxStuck sees it.
+      # Per partition, summed here: the exporter's own per-topic kafka_consumergroup_lag_sum was
+      # missing from 25 of 60 scrapes in a row (v1.9.0, Kafka 4.3.1) while the partitions were in
+      # all 60, and a series that comes and goes restarts every rule's "for". ConsumerLagIT
+      # requires each series these read in twenty scrapes running.
       - alert: CoreBankConsumerStuck
         # A backlog and no committed offset for five minutes. Idle is not stuck: no backlog.
         expr: >-
-          sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"}) > 0
-          and sum by (consumergroup, topic) (increase(kafka_consumergroup_current_offset_sum{job="kafka", consumergroup=~"corebank-.+"}[5m])) == 0
+          sum by (consumergroup, topic) (kafka_consumergroup_lag{job="kafka", consumergroup=~"corebank-.+"}) > 0
+          and sum by (consumergroup, topic) (increase(kafka_consumergroup_current_offset{job="kafka", consumergroup=~"corebank-.+"}[5m])) == 0
         for: 5m
         labels:
           severity: warning
@@ -76,9 +80,9 @@ groups:
         # for twenty minutes. A replay or rebuild lands at once and then shrinks, so it is bigger
         # than fifteen minutes before for at most fifteen minutes, however slowly it drains.
         expr: >-
-          sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"}) > 1000
-          and sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"})
-            > sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"} offset 15m)
+          sum by (consumergroup, topic) (kafka_consumergroup_lag{job="kafka", consumergroup=~"corebank-.+"}) > 1000
+          and sum by (consumergroup, topic) (kafka_consumergroup_lag{job="kafka", consumergroup=~"corebank-.+"})
+            > sum by (consumergroup, topic) (kafka_consumergroup_lag{job="kafka", consumergroup=~"corebank-.+"} offset 15m)
         for: 20m
         labels:
           severity: warning
