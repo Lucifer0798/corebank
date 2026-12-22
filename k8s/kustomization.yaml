@@ -8,6 +8,7 @@ resources:
   - postgres.yaml
   - redis.yaml
   - kafka.yaml
+  - kafka-exporter.yaml
   - keycloak.yaml
   - opensearch.yaml
   - insights.yaml

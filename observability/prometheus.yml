@@ -21,3 +21,8 @@ scrape_configs:
     metrics_path: /metrics
     static_configs:
       - targets: ["insights:8000"]
+
+  # Consumer lag, from the broker (kafka-exporter), for the CoreBankConsumer* alerts.
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-exporter:9308"]

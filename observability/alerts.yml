@@ -49,6 +49,60 @@ groups:
             Nothing is lost: every event is sent once Kafka can be reached. The application log
             says why with "Could not relay outbox event".
 
+      # Consumer lag is the broker's view, from kafka-exporter: how far each consumer group's
+      # committed offset is behind the end of the topic. A consumer that is down or wedged reports
+      # nothing about itself, but the broker still has its last offset. The application's groups
+      # only; anyone's ad-hoc kafka-console-consumer leaves offsets too. Since the outbox drains
+      # in seconds, a backlog waits here rather than in the outbox, where CoreBankOutboxStuck sees it.
+      - alert: CoreBankConsumerStuck
+        # A backlog and no committed offset for five minutes. Idle is not stuck: no backlog.
+        expr: >-
+          sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"}) > 0
+          and sum by (consumergroup, topic) (increase(kafka_consumergroup_current_offset_sum{job="kafka", consumergroup=~"corebank-.+"}[5m])) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.consumergroup }} has stopped reading {{ $labels.topic }}"
+          description: >-
+            {{ $labels.consumergroup }} has {{ $value }} events waiting on {{ $labels.topic }} and has not
+            committed an offset for at least five minutes. Its consumer is down, wedged, or
+            rebalancing without end. Nothing is lost: it carries on from its last offset once it
+            runs. corebank-app is notifications, corebank-search-indexer is search,
+            corebank-insights is spending insights.
+
+      - alert: CoreBankConsumerFallingBehind
+        # Reading, but slower than events arrive: a real backlog, bigger than fifteen minutes before,
+        # for twenty minutes. A replay or rebuild lands at once and then shrinks, so it is bigger
+        # than fifteen minutes before for at most fifteen minutes, however slowly it drains.
+        expr: >-
+          sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"}) > 1000
+          and sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"})
+            > sum by (consumergroup, topic) (kafka_consumergroup_lag_sum{job="kafka", consumergroup=~"corebank-.+"} offset 15m)
+        for: 20m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.consumergroup }} is falling behind on {{ $labels.topic }}"
+          description: >-
+            {{ $labels.consumergroup }} has {{ $value }} events waiting on {{ $labels.topic }}, more than
+            fifteen minutes before, and has for twenty minutes: it is reading, but more slowly
+            than events arrive. A replay or search rebuild draining does not count. Check the
+            consumer's log and whether it is short of CPU or database connections.
+
+      - alert: CoreBankConsumerLagUnwatched
+        # Without it the two above go quiet when the exporter does.
+        expr: up{job="kafka"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Kafka consumer lag is not being measured
+          description: >-
+            Prometheus has not been able to scrape {{ $labels.instance }} for five minutes, so
+            CoreBankConsumerStuck and CoreBankConsumerFallingBehind cannot fire. The
+            kafka-exporter container is down, or Prometheus cannot reach it.
+
       - alert: CoreBankSearchFallingBehind
         # Retries in every two-minute window for five minutes. One blip retries once and is over,
         # and during an outage the indexer retries at least once a minute, so a real one never

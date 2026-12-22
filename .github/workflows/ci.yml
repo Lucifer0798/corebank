@@ -36,7 +36,8 @@ jobs:
         # AlertDeliveryIT: an alert through the real Alertmanager config arrives as an email in Mailpit.
         # OutboxRelayIT: an event survives a Kafka outage, and a posting does not wait behind a
         # replay. Its own Kafka, since it pauses the broker; it was not run here before.
-        run: ./mvnw -B test -Dtest='CoreBankTestcontainersIT,AlertDeliveryIT,OutboxRelayIT'
+        # ConsumerLagIT: compose's kafka-exporter, on compose's Kafka, publishes what the lag rules read.
+        run: ./mvnw -B test -Dtest='CoreBankTestcontainersIT,AlertDeliveryIT,OutboxRelayIT,ConsumerLagIT'
 
       - name: Upload coverage report
         if: always()
