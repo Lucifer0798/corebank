@@ -1,0 +1,41 @@
+# How far each consumer group is behind, read from the broker, as compose runs it: Prometheus
+# scrapes it as job "kafka" for the CoreBankConsumer* alerts. ConsumerLagWiringTest keeps the image
+# and arguments the same as compose's.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-exporter
+  namespace: corebank
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: kafka-exporter }
+  template:
+    metadata:
+      labels: { app: kafka-exporter }
+    spec:
+      containers:
+        - name: kafka-exporter
+          image: danielqsj/kafka-exporter:v1.9.0
+          args: ["--kafka.server=kafka:9092"]
+          ports:
+            - containerPort: 9308
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: 9308
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests: { memory: 16Mi, cpu: 10m }
+            limits: { memory: 128Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-exporter
+  namespace: corebank
+spec:
+  selector: { app: kafka-exporter }
+  ports:
+    - port: 9308

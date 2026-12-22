@@ -60,7 +60,7 @@ tier that categorises transactions off the same Kafka feed, with the model track
 docker compose up --build
 ```
 
-Brings up PostgreSQL, Keycloak, Redis, Kafka, Kafka UI, OpenSearch, Prometheus, Alertmanager,
+Brings up PostgreSQL, Keycloak, Redis, Kafka, Kafka UI, a Kafka lag exporter, OpenSearch, Prometheus, Alertmanager,
 Mailpit, Tempo, Grafana,
 the spending-insights service and the application together. First build takes a few minutes.
 Once it's up:
@@ -1589,6 +1589,16 @@ Locally the mail lands in Mailpit, <http://localhost:8025>, and goes no further.
 - A second email says when it has cleared.
 - While it lasts, a critical alert is mailed again every hour, a warning every four hours.
 
+**Consumer lag is measured from the broker.** Since the outbox drains in seconds, a burst or a rebuild
+waits in Kafka for its consumers rather than in the outbox, where `CoreBankOutboxStuck` sees it.
+`kafka-exporter` (compose and the cluster) reports each consumer group's committed offset and how
+far behind the end of the topic it is, and Prometheus scrapes it as job `kafka`. A consumer that is
+down or wedged reports nothing about itself, but the broker still has its last offset, so the
+backlog shows either way. The rules watch the application's groups only (`corebank-*`), since an
+ad-hoc `kafka-console-consumer` leaves offsets behind too. `ConsumerLagIT` runs the exporter against
+the project's Kafka and checks it publishes what the rules read; `ConsumerLagWiringTest` checks the
+rules cover every group the code and insights use.
+
 | Alert | Severity | Fires when | What to do |
 |---|---|---|---|
 | `CoreBankDown` | critical | Prometheus has not reached the app for a minute | Check the app is running and reachable |
@@ -1599,6 +1609,9 @@ Locally the mail lands in Mailpit, <http://localhost:8025>, and goes no further.
 | `CoreBankInsightsNotConsuming` | warning | [Spending insights](#spending-insights) has been unreachable, or its consumer stopped, for two minutes | Kubernetes restarts it on its own, since `/health` answers 503. The log says why with `The insights consumer has stopped` |
 | `CoreBankInsightsStoreFailing` | warning | Insights has kept failing to reach its database for five minutes | Check its Postgres. Nothing is lost; it catches up once the database answers |
 | `CoreBankInsightsSkippingEvents` | warning | Insights skipped a `malformed` or `skipped` event in the last two hours, labelled by `outcome` | The log names it. Fix the cause, then replay the period from the Admin page |
+| `CoreBankConsumerStuck` | warning | One of the application's consumer groups has events waiting and has committed no offset for five minutes, labelled by `consumergroup` and `topic` | `corebank-app` is notifications, `corebank-search-indexer` is search, `corebank-insights` is spending insights. Check that consumer's log and whether it is running. Nothing is lost; it carries on from its last offset |
+| `CoreBankConsumerFallingBehind` | warning | A group's backlog is over 1,000, bigger than fifteen minutes before, and has been for twenty minutes: reading, but slower than events arrive. A replay or rebuild draining never fires it | Check the consumer's log, CPU and database connections |
+| `CoreBankConsumerLagUnwatched` | warning | Prometheus has not reached `kafka-exporter` for five minutes, so the two above cannot fire | Check the `kafka-exporter` container |
 
 | `task` | Log line to look for |
 |---|---|

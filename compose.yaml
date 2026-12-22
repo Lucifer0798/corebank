@@ -69,6 +69,17 @@ services:
       retries: 15
       start_period: 20s
 
+  # How far each consumer group is behind, read from the broker: a consumer that is down or wedged
+  # reports nothing about itself, but Kafka still has its last committed offset. Prometheus scrapes
+  # it as job "kafka" for the CoreBankConsumer* alerts. No host port: only Prometheus reads it.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.9.0
+    command: ["--kafka.server=kafka:9092"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
     environment:
