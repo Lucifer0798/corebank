@@ -26,6 +26,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +34,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -142,6 +145,31 @@ class OutboxRelayIT {
     private long waiting(String topic) {
         return jdbc.queryForObject("select count(*) from outbox_event where topic = ? and published_at is null",
                 Long.class, topic);
+    }
+
+    @Test
+    @DisplayName("claims a batch straight from the index, without sorting everything that is waiting")
+    void claimsFromTheIndex() throws Exception {
+        // Postgres does not count IS NULL as pinning a column, so a sort that leaves published_at
+        // out cannot use the index that starts with it: each batch of 50 sorted all 72,608 waiting
+        // rows of a real backlog, on disk. The 5,000 below are too few to show it in the timing.
+        String jpql = OutboxEventRepository.class.getMethod("lockNextBatch", Pageable.class)
+                .getAnnotation(Query.class).value();
+        String sql = jpql.replace("SELECT e FROM OutboxEvent e", "SELECT * FROM outbox_event e")
+                .replaceAll("([a-z])([A-Z])", "$1_$2").toLowerCase(Locale.ROOT)
+                + " limit 50";
+
+        List<String> plan = transactions.execute(status -> {
+            // A small table is quicker to read and sort than to look up. Priced out, a sort is
+            // left in the plan only when the index cannot give the order.
+            jdbc.execute("set local enable_seqscan = off");
+            jdbc.execute("set local enable_bitmapscan = off");
+            jdbc.execute("set local enable_sort = off");
+            return jdbc.queryForList("explain (costs off) " + sql, String.class);
+        });
+
+        assertThat(plan).as(sql).anyMatch(line -> line.contains("idx_outbox_event_unpublished"))
+                .noneMatch(line -> line.contains("Sort"));
     }
 
     @Test

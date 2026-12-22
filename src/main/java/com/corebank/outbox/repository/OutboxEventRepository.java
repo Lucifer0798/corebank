@@ -21,10 +21,16 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> 
      * magic value) is what makes this safe if this application is ever scaled to more than one
      * replica: two relays polling at once claim disjoint batches instead of blocking on, or
      * double-sending, each other's rows.
+     *
+     * <p>{@code publishedAt} is null in every row here, so sorting by it first changes nothing about
+     * the order. It is there for the index, which starts with it: Postgres does not take
+     * {@code IS NULL} as fixing a column's value, and without it sorted everything waiting for each
+     * batch: 69 ms to claim one and mark it sent, against 3 ms, with 72,608 rows waiting.
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2"))
-    @Query("SELECT e FROM OutboxEvent e WHERE e.publishedAt IS NULL ORDER BY e.replay ASC, e.createdAt ASC")
+    @Query("SELECT e FROM OutboxEvent e WHERE e.publishedAt IS NULL "
+            + "ORDER BY e.publishedAt ASC, e.replay ASC, e.createdAt ASC")
     List<OutboxEvent> lockNextBatch(Pageable pageable);
 
     long countByPublishedAtIsNull();
