@@ -1,0 +1,34 @@
+# One grouped pull request a week per ecosystem. A major version comes on its own, since it is the
+# kind that needs changes here.
+#
+# Left out on purpose:
+# - insights: its versions live in requirements.lock, which is generated (see the file's header).
+# - compose.yaml: tests require the k8s manifests to run the same images, and Dependabot would
+#   change one without the other.
+# - The Dockerfiles: their tags (21-jre-alpine, 3.13-slim) already follow patch releases, so all it
+#   could offer is a new Java or Python.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      maven:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      npm:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]

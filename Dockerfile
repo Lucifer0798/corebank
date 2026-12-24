@@ -30,6 +30,11 @@ WORKDIR /app
 RUN addgroup -S corebank && adduser -S -G corebank corebank
 COPY --from=build /workspace/target/*.jar app.jar
 RUN chown -R corebank:corebank /app
+
+# Fixes for the base image's own packages reach Alpine before the base image is rebuilt with them.
+# After the jar, so that a new version of the app never ships on an old cached copy of this layer;
+# CI rebuilds this whole stage every time for the same reason.
+RUN apk upgrade --no-cache
 USER corebank
 
 EXPOSE 8080 9091

@@ -16,6 +16,10 @@ WORKDIR /app
 COPY requirements.txt requirements.lock ./
 RUN pip install --no-cache-dir -r requirements.lock
 
+# Nothing installs packages in a running container, and pip carries its own older copies of urllib3,
+# msgpack and setuptools, which the image scan reports.
+RUN pip uninstall -y -q pip
+
 COPY app/ ./app/
 
 # The trained model and MLflow run history live outside the image so they survive a rebuild and

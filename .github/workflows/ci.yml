@@ -167,13 +167,16 @@ jobs:
           context: ${{ matrix.context }}
           tags: ${{ matrix.image }}:ci
           load: true
+          # The app image's last stage upgrades its system packages, which a cached layer would
+          # freeze. It takes seconds; the slow Maven layers are in the build stage, still cached.
+          # Not a matrix value: those become part of the check's name, which main requires.
+          no-cache-filters: ${{ matrix.image == 'corebank-app' && 'runtime' || '' }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
-      # Reports vulnerabilities without failing the build: most findings at this severity land
-      # in base-image OS packages outside this project's control, so treating them as a hard
-      # gate would block merges over CVEs nobody here can fix. Tighten exit-code to 1 once the
-      # base image and dependency set are being actively kept current against advisories.
+      # The full CRITICAL/HIGH report, which never fails the build: much of it is in base-image OS
+      # packages with no fix released, and a gate on those would block merges over CVEs nobody
+      # here can do anything about. The step after it is the gate.
       - name: Trivy image scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -181,3 +184,16 @@ jobs:
           severity: CRITICAL,HIGH
           exit-code: "0"
           format: table
+
+      # Fails on a critical vulnerability that has a fix. Five sat in Tomcat with only the report
+      # above to say so. An advisory can turn this red on a change that did not cause it: update
+      # what it names, in pom.xml or insights/requirements.lock.
+      - name: No critical vulnerability with a fix available
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ matrix.image }}:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+          skip-setup-trivy: true
