@@ -1715,6 +1715,9 @@ hasn't changed. Trivy reports every CRITICAL/HIGH finding, and fails the build o
 that has a fix. The rest are only reported: much of what it finds is in base-image OS packages
 with no fix released, and a gate on those would block merges over CVEs nobody here can fix.
 
+The images do not contain the frontend's packages, so the frontend job runs `npm audit`, which lists
+every known vulnerability in them and fails on a critical one.
+
 Dependabot (`.github/dependabot.yml`) opens a grouped pull request a week each for Maven, npm and
 GitHub Actions updates. It does not cover the Python service, whose versions are in a generated
 `requirements.lock`, nor compose's images, which the k8s manifests have to match; update those by

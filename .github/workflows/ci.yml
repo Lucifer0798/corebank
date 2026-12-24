@@ -79,6 +79,12 @@ jobs:
       - run: npm run build
       - run: npm test
 
+      # The image scans never see these packages. Lists every known vulnerability, and fails on a
+      # critical one; `npm audit fix` in frontend/ is usually the whole fix. Unlike the image gate
+      # it cannot skip one with no fix released, which npm audit has no option for.
+      - name: No critical vulnerability in the npm packages
+        run: npm audit --audit-level=critical
+
   insights:
     name: Spending insights (Python) build and test
     runs-on: ubuntu-latest
