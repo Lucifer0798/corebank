@@ -1711,10 +1711,14 @@ and test (with JaCoCo coverage), frontend build and typecheck, and a Docker imag
 with Trivy. An **Alert rules** job loads Prometheus's config and runs the
 [alert rule tests](#alerts) with `promtool`. A separate CodeQL workflow analyses both the Java backend and the TypeScript
 frontend, plus a weekly scheduled run so newly published advisories get caught against code that
-hasn't changed. The Trivy scan reports CRITICAL/HIGH findings without failing the build — most
-of what it finds at that severity lives in base-image OS packages outside this project's direct
-control, so treating it as a hard gate would block merges over CVEs nobody here can fix; see the
-workflow file for exactly where that line is drawn.
+hasn't changed. Trivy reports every CRITICAL/HIGH finding, and fails the build on a critical one
+that has a fix. The rest are only reported: much of what it finds is in base-image OS packages
+with no fix released, and a gate on those would block merges over CVEs nobody here can fix.
+
+Dependabot (`.github/dependabot.yml`) opens a grouped pull request a week each for Maven, npm and
+GitHub Actions updates. It does not cover the Python service, whose versions are in a generated
+`requirements.lock`, nor compose's images, which the k8s manifests have to match; update those by
+hand.
 
 SonarQube analysis (bugs, code smells, coverage, security hotspots) runs locally against a
 self-hosted instance — see [Running it](#static-analysis-locally) above — and optionally in CI
