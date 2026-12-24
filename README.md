@@ -1452,7 +1452,7 @@ and the frontend from `package-lock.json`; `insights/` had neither, just floors 
 `mlflow>=2.20`, so every image build resolved afresh against whatever PyPI was serving. It had
 already drifted a full major version (mlflow 3.x against pins written for 2.x) with no change to
 any file in the repo. Now `requirements.txt` declares bounded ranges and
-`requirements.lock` pins all 99 packages, transitive ones included; the Dockerfile and CI both
+`requirements.lock` pins all 100 packages, transitive ones included; the Dockerfile and CI both
 install from the lock. Regenerate it with the command in that file's header — inside
 `python:3.13-slim`, so the pins match the platform the service actually runs on. CI re-resolves
 the declared ranges with the lock as a constraint set, so a lock that drifts outside its own

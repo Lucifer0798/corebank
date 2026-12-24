@@ -32,4 +32,4 @@ prometheus-client>=0.26,<0.27
 # fail loudly at build time -- which is the sharpest reason in this file for a ceiling.
 scikit-learn>=1.9,<2
 joblib>=1.6,<2
-mlflow>=3.16,<4
+mlflow>=3.18,<4

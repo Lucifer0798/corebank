@@ -146,7 +146,6 @@ jobs:
         include:
           - image: corebank-app
             context: .
-            uncached-stage: runtime
           - image: corebank-insights
             context: insights
     steps:
@@ -170,7 +169,8 @@ jobs:
           load: true
           # The app image's last stage upgrades its system packages, which a cached layer would
           # freeze. It takes seconds; the slow Maven layers are in the build stage, still cached.
-          no-cache-filters: ${{ matrix.uncached-stage }}
+          # Not a matrix value: those become part of the check's name, which main requires.
+          no-cache-filters: ${{ matrix.image == 'corebank-app' && 'runtime' || '' }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
 
