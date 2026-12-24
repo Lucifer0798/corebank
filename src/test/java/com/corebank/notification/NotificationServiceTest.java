@@ -46,7 +46,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.test.context.event.ApplicationEvents;
 import org.springframework.test.context.event.RecordApplicationEvents;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -303,7 +303,8 @@ class NotificationServiceTest {
                 .filter(event -> reference.equals(event.getEventKey()))
                 .max(Comparator.comparing(OutboxEvent::getCreatedAt))
                 .orElseThrow();
-        try (JsonDeserializer<TransactionPostedEvent> deserializer = new JsonDeserializer<>(TransactionPostedEvent.class)) {
+        try (JacksonJsonDeserializer<TransactionPostedEvent> deserializer =
+                     new JacksonJsonDeserializer<>(TransactionPostedEvent.class)) {
             deserializer.addTrustedPackages("com.corebank.transaction.messaging");
             return deserializer.deserialize(TransactionEventPublisher.TOPIC,
                     row.getPayload().getBytes(StandardCharsets.UTF_8));
