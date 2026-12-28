@@ -466,7 +466,7 @@ container actually starting:**
   configuration properties; not both`. This only surfaces when a listener container actually
   tries to start a real consumer -- the mocked-JWT test suite never does, so it stayed invisible
   until `docker compose up` actually booted the app. Fixed in `KafkaConsumerConfig` by stripping
-  `key/value.deserializer` out of `kafkaProperties.buildConsumerProperties()` before handing the
+  `key/value.deserializer` out of `KafkaConfigBuilder`'s consumer properties before handing the
   map to `DefaultKafkaConsumerFactory`, since every listener here supplies its own typed
   deserializer instance instead of relying on that YAML property.
 - **The OpenSearch Java client's Jackson-based response deserializer fails hard on any indexed

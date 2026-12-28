@@ -13,6 +13,7 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -194,7 +195,7 @@ public class KafkaConsumerConfig {
     }
 
     /**
-     * {@code kafkaProperties.buildConsumerProperties()} still carries
+     * {@link KafkaConfigBuilder} still carries
      * {@code spring.kafka.consumer.value-deserializer} as a class-name string, since that YAML
      * property is also (harmlessly) read elsewhere. Supplying both that string *and* a
      * deserializer instance to {@link DefaultKafkaConsumerFactory} is a combination Spring Kafka
@@ -205,7 +206,7 @@ public class KafkaConsumerConfig {
      * the class-name property has to come out of the map first.
      */
     private static Map<String, Object> consumerProperties(KafkaProperties kafkaProperties) {
-        Map<String, Object> properties = kafkaProperties.buildConsumerProperties();
+        Map<String, Object> properties = KafkaConfigBuilder.of(kafkaProperties).consumer().build();
         properties.remove(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG);
         properties.remove(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG);
         return properties;
