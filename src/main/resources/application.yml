@@ -115,6 +115,13 @@ management:
   metrics:
     tags:
       application: ${spring.application.name}
+    distribution:
+      slo:
+        # Buckets for the request timer, which is what the dashboard's p95 panel reads; without
+        # them Boot exports only a count and a total. A chosen few rather than
+        # percentiles-histogram: every endpoint and status carries the whole set, and that one is
+        # about 70. The last is Hikari's 30s wait for a connection.
+        "[http.server.requests]": 5ms,10ms,25ms,50ms,100ms,250ms,500ms,1s,2500ms,5s,10s,30s
 
 springdoc:
   swagger-ui:
