@@ -16,7 +16,8 @@
 
 	<properties>
 		<java.version>21</java.version>
-		<springdoc.version>3.3.0</springdoc.version>
+		<springdoc.version>3.3.1</springdoc.version>
+		<rest-assured.version>7.0.1</rest-assured.version>
 		<sonar.projectKey>Lucifer0798_corebank</sonar.projectKey>
 		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
 	</properties>
@@ -84,7 +85,7 @@
 		<dependency>
 			<groupId>org.opensearch.client</groupId>
 			<artifactId>opensearch-java</artifactId>
-			<version>3.11.0</version>
+			<version>3.11.1</version>
 		</dependency>
 		<!-- The OpenSearch client above reads search results with Jackson 2, and cannot read a date
 		     without this. Nothing here refers to it, so nothing but SearchResultReadingTest would
@@ -240,7 +241,15 @@
 		<dependency>
 			<groupId>io.rest-assured</groupId>
 			<artifactId>rest-assured</artifactId>
-			<version>6.0.1</version>
+			<version>${rest-assured.version}</version>
+			<scope>test</scope>
+		</dependency>
+		<!-- Reads paths such as hits[0].amount out of a response, which REST Assured 7 leaves to
+		     a library of your choice. This is the one with the syntax the tests use. -->
+		<dependency>
+			<groupId>io.rest-assured</groupId>
+			<artifactId>json-path-gpath</artifactId>
+			<version>${rest-assured.version}</version>
 			<scope>test</scope>
 		</dependency>
 		<dependency>
