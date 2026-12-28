@@ -1570,7 +1570,10 @@ custom counters sit alongside the usual JVM/HTTP/HikariCP metrics —
 `corebank.transactions.posted` (by type and currency) and `corebank.idempotency.replayed` (by
 scope) — because "how many deposits happened" and "how often are clients retrying" are the two
 numbers a banking platform's own dashboard should answer first, not just infrastructure health.
-The **CoreBank Overview** Grafana dashboard is provisioned automatically; no manual setup.
+The **CoreBank Overview** Grafana dashboard is provisioned automatically; no manual setup. Its p95
+latency panel reads the request timer's buckets, 5 ms to 30 s, set in `application.yml`; it can only
+answer to the nearest bucket. `DashboardMetricsTest` scrapes the running application and fails if
+any panel asks for a metric or label it does not export.
 
 `/actuator/prometheus` is deliberately public (no bearer token) alongside `/actuator/health`
 and `/actuator/info` — Prometheus has no Keycloak token to present, and none of the three expose
