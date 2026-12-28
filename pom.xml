@@ -16,7 +16,7 @@
 
 	<properties>
 		<java.version>21</java.version>
-		<springdoc.version>3.3.0</springdoc.version>
+		<springdoc.version>3.3.1</springdoc.version>
 		<sonar.projectKey>Lucifer0798_corebank</sonar.projectKey>
 		<sonar.coverage.jacoco.xmlReportPaths>${project.build.directory}/site/jacoco/jacoco.xml</sonar.coverage.jacoco.xmlReportPaths>
 	</properties>
@@ -84,7 +84,7 @@
 		<dependency>
 			<groupId>org.opensearch.client</groupId>
 			<artifactId>opensearch-java</artifactId>
-			<version>3.11.0</version>
+			<version>3.11.1</version>
 		</dependency>
 		<!-- The OpenSearch client above reads search results with Jackson 2, and cannot read a date
 		     without this. Nothing here refers to it, so nothing but SearchResultReadingTest would
