@@ -86,6 +86,14 @@
 			<artifactId>opensearch-java</artifactId>
 			<version>3.11.0</version>
 		</dependency>
+		<!-- The OpenSearch client above reads search results with Jackson 2, and cannot read a date
+		     without this. Nothing here refers to it, so nothing but SearchResultReadingTest would
+		     notice it missing. Boot manages the version. -->
+		<dependency>
+			<groupId>com.fasterxml.jackson.datatype</groupId>
+			<artifactId>jackson-datatype-jsr310</artifactId>
+			<scope>runtime</scope>
+		</dependency>
 		<dependency>
 			<groupId>org.opensearch.client</groupId>
 			<artifactId>opensearch-rest-client</artifactId>
