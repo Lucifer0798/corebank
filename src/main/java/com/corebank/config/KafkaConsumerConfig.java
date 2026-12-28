@@ -25,7 +25,7 @@ import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.serializer.DeserializationException;
 import org.springframework.kafka.support.serializer.ErrorHandlingDeserializer;
-import org.springframework.kafka.support.serializer.JsonDeserializer;
+import org.springframework.kafka.support.serializer.JacksonJsonDeserializer;
 import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.util.backoff.BackOff;
 import org.springframework.util.backoff.ExponentialBackOff;
@@ -58,7 +58,8 @@ public class KafkaConsumerConfig {
     @Bean
     public ConsumerFactory<String, TransactionPostedEvent> transactionConsumerFactory(
             KafkaProperties kafkaProperties) {
-        JsonDeserializer<TransactionPostedEvent> deserializer = new JsonDeserializer<>(TransactionPostedEvent.class);
+        JacksonJsonDeserializer<TransactionPostedEvent> deserializer =
+                new JacksonJsonDeserializer<>(TransactionPostedEvent.class);
         deserializer.addTrustedPackages("com.corebank.transaction.messaging");
         return new DefaultKafkaConsumerFactory<>(
                 consumerProperties(kafkaProperties), new StringDeserializer(), new ErrorHandlingDeserializer<>(deserializer));
@@ -185,7 +186,8 @@ public class KafkaConsumerConfig {
 
     @Bean
     public ConsumerFactory<String, CustomerChangedEvent> customerConsumerFactory(KafkaProperties kafkaProperties) {
-        JsonDeserializer<CustomerChangedEvent> deserializer = new JsonDeserializer<>(CustomerChangedEvent.class);
+        JacksonJsonDeserializer<CustomerChangedEvent> deserializer =
+                new JacksonJsonDeserializer<>(CustomerChangedEvent.class);
         deserializer.addTrustedPackages("com.corebank.customer.messaging");
         return new DefaultKafkaConsumerFactory<>(
                 consumerProperties(kafkaProperties), new StringDeserializer(), new ErrorHandlingDeserializer<>(deserializer));
