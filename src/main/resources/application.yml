@@ -1,6 +1,10 @@
 spring:
   application:
     name: corebank
+  web:
+    error:
+      include-message: never
+      include-stacktrace: never
   datasource:
     url: ${COREBANK_DB_URL:jdbc:postgresql://localhost:5432/corebank}
     username: ${COREBANK_DB_USER:corebank}
@@ -69,9 +73,6 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
-  error:
-    include-message: never
-    include-stacktrace: never
 
 spring.grpc:
   server:
@@ -79,9 +80,9 @@ spring.grpc:
     port: ${COREBANK_GRPC_PORT:9091}
     # Reflection lets grpcurl and other tooling discover the service contract at runtime instead
     # of needing a local copy of corebank.proto -- the gRPC equivalent of the /v3/api-docs the
-    # REST surface already publishes. On by default in Spring gRPC; set explicitly so it is a
-    # visible local-dev decision rather than an inherited one, alongside plaintext (no TLS),
-    # same posture as Keycloak's default passwords and Grafana's anonymous admin.
+    # REST surface already publishes. Off by default since Boot 4.2, so turning it on is a
+    # visible local-dev decision, alongside plaintext (no TLS), same posture as Keycloak's
+    # default passwords and Grafana's anonymous admin.
     reflection:
       enabled: true
 
@@ -95,8 +96,6 @@ management:
       probes:
         enabled: true
   otlp:
-    tracing:
-      endpoint: ${COREBANK_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
     metrics:
       export:
         # Metrics are pulled by Prometheus scraping /actuator/prometheus instead; without this,
@@ -107,9 +106,6 @@ management:
     tracing:
       export:
         otlp:
-          # Same value as management.otlp.tracing.endpoint above, under the other property
-          # namespace spring-boot-opentelemetry also recognizes -- set both until it's clear
-          # which one this Boot version actually binds the exporter to.
           endpoint: ${COREBANK_OTLP_TRACING_ENDPOINT:http://localhost:4318/v1/traces}
   tracing:
     sampling:

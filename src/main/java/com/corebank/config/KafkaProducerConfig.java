@@ -2,6 +2,7 @@ package com.corebank.config;
 
 import java.util.Map;
 import org.apache.kafka.clients.producer.ProducerConfig;
+import org.springframework.boot.kafka.autoconfigure.KafkaConfigBuilder;
 import org.springframework.boot.kafka.autoconfigure.KafkaProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -50,7 +51,7 @@ public class KafkaProducerConfig {
 
     @Bean
     public ProducerFactory<String, String> outboxProducerFactory(KafkaProperties kafkaProperties) {
-        Map<String, Object> properties = kafkaProperties.buildProducerProperties();
+        Map<String, Object> properties = KafkaConfigBuilder.of(kafkaProperties).producer().build();
         properties.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, MAX_BLOCK_MS);
         properties.put(ProducerConfig.LINGER_MS_CONFIG, LINGER_MS);
         properties.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, COMPRESSION_TYPE);
